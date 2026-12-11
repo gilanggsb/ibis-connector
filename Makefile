@@ -35,7 +35,7 @@ $(DIST)/relay-linux-amd64: FORCE | $(DIST)
 	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 $(GO) build -trimpath -ldflags "$(LDFLAGS)" -o $@ ./cmd/relay
 
 $(DIST)/connector-windows-amd64.exe: FORCE | $(DIST)
-	CGO_ENABLED=0 GOOS=windows GOARCH=amd64 $(GO) build -trimpath -ldflags "$(LDFLAGS)" -o $@ ./cmd/connector
+	CGO_ENABLED=0 GOOS=windows GOARCH=amd64 $(GO) build -trimpath -ldflags "$(LDFLAGS) -H=windowsgui" -o $@ ./cmd/connector
 
 $(DIST)/connector-darwin-arm64: FORCE | $(DIST)
 ifneq ($(HOST_OS),Darwin)
