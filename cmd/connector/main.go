@@ -3,6 +3,7 @@
 // Usage:
 //
 //	connector --relay https://relay.example.com --pair 123456   pair once, save the token
+//	connector                                                   run with a tray icon (default)
 //	connector --headless                                        run without a tray icon
 package main
 
@@ -12,7 +13,6 @@ import (
 	"fmt"
 	"log"
 	"os"
-	"os/exec"
 	"os/signal"
 	"syscall"
 
@@ -76,23 +76,13 @@ func main() {
 	}
 
 	if !*headless {
-		fmt.Fprintln(os.Stderr, "The tray UI is not available yet. Use --headless to run the bridge.")
-		os.Exit(2)
+		connector.RunTray(ctx, path, cfg)
+		return
 	}
 	if cfg.RelayURL == "" || cfg.DeviceToken == "" {
 		log.Fatal("not paired: run with --relay <url> --pair <code> first")
 	}
-	exe, err := connector.FindIbisOffice(cfg.IbisPath)
-	if err != nil {
-		log.Fatal(err)
-	}
-	args := connector.IbisArgs(cfg.AllowDir)
-	child := &connector.Child{NewCmd: func() *exec.Cmd {
-		cmd := exec.Command(exe, args...)
-		cmd.Stderr = os.Stderr
-		return cmd
-	}}
-	b, err := connector.NewBridge(cfg, child)
+	b, err := connector.BuildBridge(cfg)
 	if err != nil {
 		log.Fatal(err)
 	}
