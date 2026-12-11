@@ -16,9 +16,12 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/coder/websocket"
 
 	"github.com/local/mira-ibis-bridge/internal/relay"
 )
@@ -359,4 +362,58 @@ func TestChildLargeLineAndStop(t *testing.T) {
 	if err := c.Write([]byte("{}")); err != ErrNoChild {
 		t.Fatalf("want ErrNoChild, got %v", err)
 	}
+}
+
+func TestKeepalivePingsAndReconnectOnDeadServer(t *testing.T) {
+	// Healthy relay: the connection survives several short ping intervals.
+	srv := newRelayServer()
+	ts, base := startRelay(t, srv, "")
+	defer ts.Close()
+	b, err := NewBridge(Config{RelayURL: base, DeviceToken: deviceToken}, fakeChild())
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.PingInterval, b.PingTimeout = 30*time.Millisecond, time.Second
+	b.MinBackoff, b.MaxBackoff = 20*time.Millisecond, 100*time.Millisecond
+	var offline int32
+	b.OnStatus = func(state, _ string) {
+		if state == "offline" {
+			atomic.AddInt32(&offline, 1)
+		}
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { defer close(done); _ = b.Run(ctx) }()
+	defer func() { cancel(); <-done }()
+	waitFor(t, "connector", srv.Hub.Connected)
+	time.Sleep(300 * time.Millisecond)
+	if n := atomic.LoadInt32(&offline); n != 0 {
+		t.Fatalf("healthy connection dropped %d times", n)
+	}
+	rpc(t, base, 1, "initialize")
+
+	// Dead server: accepts the socket but never reads, so no pong comes back.
+	var dials int32
+	dead := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		atomic.AddInt32(&dials, 1)
+		defer c.CloseNow()
+		<-r.Context().Done()
+		time.Sleep(2 * time.Second)
+	}))
+	defer dead.Close()
+	b2, err := NewBridge(Config{RelayURL: dead.URL, DeviceToken: deviceToken}, fakeChild())
+	if err != nil {
+		t.Fatal(err)
+	}
+	b2.PingInterval, b2.PingTimeout = 30*time.Millisecond, 100*time.Millisecond
+	b2.MinBackoff, b2.MaxBackoff = 20*time.Millisecond, 50*time.Millisecond
+	ctx2, cancel2 := context.WithCancel(context.Background())
+	done2 := make(chan struct{})
+	go func() { defer close(done2); _ = b2.Run(ctx2) }()
+	defer func() { cancel2(); <-done2 }()
+	waitFor(t, "reconnect after ping failure", func() bool { return atomic.LoadInt32(&dials) >= 2 })
 }

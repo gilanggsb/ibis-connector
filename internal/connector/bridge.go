@@ -37,6 +37,9 @@ type Bridge struct {
 	OnStatus func(state, detail string)
 	// MinBackoff and MaxBackoff bound the reconnect delay (default 1 s, 30 s).
 	MinBackoff, MaxBackoff time.Duration
+	// PingInterval and PingTimeout set the WebSocket keepalive (default 30 s,
+	// 10 s). Cloudflare drops idle sockets after about 100 s.
+	PingInterval, PingTimeout time.Duration
 
 	mu   sync.Mutex
 	conn *websocket.Conn
@@ -117,6 +120,9 @@ func (b *Bridge) session(ctx context.Context) (connected bool, err error) {
 		_ = ws.CloseNow()
 	}()
 	b.status("connected", "")
+	sessCtx, stopPing := context.WithCancel(ctx)
+	defer stopPing()
+	go b.keepalive(sessCtx, ws)
 	if b.Child.Running() {
 		b.sendStatus(StatusOK, "")
 	}
@@ -135,6 +141,38 @@ func (b *Bridge) session(ctx context.Context) (connected bool, err error) {
 			continue
 		}
 		b.toChild(env.Payload)
+	}
+}
+
+// keepalive pings the Relay on an interval. On failure it closes the socket,
+// so the read loop ends and the normal reconnect runs. Pongs are handled by
+// the read loop in session.
+func (b *Bridge) keepalive(ctx context.Context, ws *websocket.Conn) {
+	interval, timeout := b.PingInterval, b.PingTimeout
+	if interval <= 0 {
+		interval = 30 * time.Second
+	}
+	if timeout <= 0 {
+		timeout = 10 * time.Second
+	}
+	t := time.NewTicker(interval)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+		pctx, cancel := context.WithTimeout(ctx, timeout)
+		err := ws.Ping(pctx)
+		cancel()
+		if err != nil {
+			if ctx.Err() == nil {
+				log.Printf("connector: ping failed: %v", err)
+				_ = ws.CloseNow()
+			}
+			return
+		}
 	}
 }
 
