@@ -68,6 +68,8 @@ type Config struct {
 	AuthToken string
 	// DeviceAuth checks a Connector device token. A nil func rejects all.
 	DeviceAuth func(token string) bool
+	// PairHandler, if set, is served at /pair (see PairStore.PairHandler).
+	PairHandler http.Handler
 	// Timeout is the max wait for a response from the Connector. Default 120 s.
 	Timeout time.Duration
 }
@@ -94,6 +96,9 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/mcp", s.handleMCP)
 	mux.HandleFunc("/connect", s.handleConnect)
+	if s.cfg.PairHandler != nil {
+		mux.Handle("/pair", s.cfg.PairHandler)
+	}
 	return mux
 }
 
