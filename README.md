@@ -17,6 +17,6 @@ make test    # go vet + go test
 
 ## Docs
 
-- [docs/admin.md](docs/admin.md): VPS setup, Caddy, MIRA `mcp.servers` config, pairing.
+- [docs/admin.md](docs/admin.md): VPS setup, Cloudflare Tunnel (or Caddy/nginx), MIRA `mcp.servers` config, pairing.
 - [docs/user.md](docs/user.md): 3 steps for users (in Indonesian).
 - [test/CHECKLIST.md](test/CHECKLIST.md): manual end-to-end checklist. `test/e2e.sh` runs the automated test.

@@ -10,7 +10,7 @@ MIRA --HTTP POST /mcp--> Relay (127.0.0.1:8787) <--WebSocket /connect-- Connecto
 
 - MIRA talks to the Relay on the same VPS, in plain HTTP on `127.0.0.1`.
 - The Connector on the laptop opens an outgoing WebSocket to the Relay. The user opens no port.
-- Caddy (or nginx) gives the Relay a public `https://` / `wss://` address for the Connector.
+- Cloudflare Tunnel (or Caddy, or nginx) gives the Relay a public `https://` / `wss://` address for the Connector.
 
 ## 1. Build
 
@@ -24,9 +24,39 @@ Outputs go to `dist/`:
 
 - `dist/relay-linux-amd64` : the Relay (run on the VPS)
 - `dist/connector-windows-amd64.exe` : the Connector for Windows
-- `dist/connector-darwin-arm64` : the Connector for Apple Silicon Macs. It is built only on a Mac, because the tray library needs cgo.
+- `dist/connector-darwin-arm64` : the Connector for Apple Silicon Macs. It is built only on a Mac, because the tray library needs cgo. For Mac users, prefer `make mac-app` (below).
 
 `make test` runs `go vet` and the tests.
+
+### macOS app (universal)
+
+On a Mac with Xcode command line tools, run:
+
+```
+make mac-app
+```
+
+It builds the Connector for arm64 and amd64 (cgo), joins them with `lipo` into one universal binary, and makes:
+
+- `dist/ibis-connector.app` : a menu-bar app (`LSUIElement=true`, no Dock icon). Bundle id `local.mira-ibis-bridge.connector`. The `Info.plist` is `packaging/macos/Info.plist`.
+- `dist/ibis-connector-mac.zip` : the app zipped with `ditto`. Give this file to Mac users.
+
+Check it: `lipo -archs dist/ibis-connector.app/Contents/MacOS/ibis-connector` prints `x86_64 arm64`.
+
+By default the app is ad-hoc signed (`codesign -s -`). It is not notarized, so macOS Gatekeeper warns on first open (see `docs/user.md` for the user steps). Optional variables for a real Developer ID:
+
+| Variable | Meaning |
+|----------|---------|
+| `SIGN_ID` | Signing identity, for example `"Developer ID Application: Name (TEAMID)"`. Default `-` (ad-hoc). |
+| `NOTARY_PROFILE` | Name of a `xcrun notarytool store-credentials` profile. Used only with `SIGN_ID`. The zip is then notarized and stapled. |
+
+Example: `make mac-app SIGN_ID="Developer ID Application: Name (TEAMID)" NOTARY_PROFILE=ibis-notary`
+
+Notes for the .app on macOS:
+
+- A GUI app gets a minimal `PATH`, so the Connector does not rely on it for ibisOffice. It checks `/Applications/ibisOffice.app/Contents/MacOS/ibisOffice` and `~/Applications/ibisOffice.app/Contents/MacOS/ibisOffice`. If ibisOffice is somewhere else, set `ibis_path` in the config (or run the binary once with `--ibis <path>`).
+- The config file is `~/Library/Application Support/ibis-connector/config.json`. It is the same for the .app and for the plain binary.
+- To run a setup command from a terminal, call the binary inside the app: `dist/ibis-connector.app/Contents/MacOS/ibis-connector --relay https://relay.example.com --pair 123456`.
 
 ## 2. Install the Relay
 
@@ -85,9 +115,46 @@ systemctl enable --now ibis-relay
 
 Keep the unit file readable only by root (`chmod 600`), because it holds the token.
 
-## 3. Caddy (TLS)
+## 3. TLS (public address)
 
-The Connector needs `wss://`. Caddy gets the certificate by itself. Point a DNS record (for example `relay.example.com`) to the VPS, then use this `Caddyfile`:
+The Connector needs `wss://`. The Relay itself speaks plain HTTP on `127.0.0.1`. Put one of these in front of it. Cloudflare Tunnel is the main option: the VPS opens no inbound port at all.
+
+### Option A: Cloudflare Tunnel (recommended)
+
+You need a domain on Cloudflare and `cloudflared` on the VPS. Run these on the VPS:
+
+```
+cloudflared tunnel login
+cloudflared tunnel create ibis-relay
+cloudflared tunnel route dns ibis-relay relay.example.com
+```
+
+`tunnel create` prints a tunnel ID and writes a credentials file `<TUNNEL_ID>.json` (usually in `~/.cloudflared/`). Create `/etc/cloudflared/config.yml`:
+
+```
+tunnel: ibis-relay
+credentials-file: /etc/cloudflared/<TUNNEL_ID>.json
+
+ingress:
+  - hostname: relay.example.com
+    service: http://127.0.0.1:8787
+  - service: http_status:404
+```
+
+Copy the credentials file to `/etc/cloudflared/`, then install and start the service:
+
+```
+cloudflared service install
+systemctl enable --now cloudflared
+```
+
+Check: `curl -i https://relay.example.com/mcp` should return `401` (no token) from the Relay. Cloudflare proxies WebSocket upgrades with no extra setting.
+
+Keepalive: Cloudflare closes a WebSocket that is idle for about 100 seconds. The Connector sends a WebSocket ping every 30 seconds (10 second timeout), so the link stays open. If a ping fails, the Connector closes the socket and reconnects by itself. The Relay answers pings on its own. You do not set anything.
+
+### Option B: Caddy
+
+Caddy gets the certificate by itself. Point a DNS record (for example `relay.example.com`) to the VPS, open ports 80 and 443, then use this `Caddyfile`:
 
 ```
 relay.example.com {
@@ -97,7 +164,9 @@ relay.example.com {
 
 Reload: `systemctl reload caddy`. Caddy proxies WebSocket upgrades with no extra setting.
 
-With nginx, add the WebSocket headers for `/connect`:
+### Option C: nginx
+
+Get a certificate (for example with certbot) and add the WebSocket headers:
 
 ```
 location / {
@@ -194,7 +263,7 @@ Connector flags:
 
 | Flag | Meaning |
 |------|---------|
-| `--config` | Config file path. Default: `ibis-connector/config.json` in the user config folder. |
+| `--config` | Config file path. Default: `ibis-connector/config.json` in the user config folder (on macOS: `~/Library/Application Support`). |
 | `--relay` | Relay URL (saved to the config). |
 | `--pair` | 6-digit pairing code. |
 | `--allow-dir` | Folder for ibisOffice (saved to the config). |

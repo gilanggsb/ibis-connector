@@ -8,8 +8,9 @@ Cukup 3 langkah.
 
 1. Minta file Connector dari admin:
    - Windows: `connector-windows-amd64.exe`
-   - Mac (Apple Silicon): `connector-darwin-arm64`
+   - Mac (Intel dan Apple Silicon): `ibis-connector-mac.zip`
 2. Buka filenya. Ikon kecil akan muncul di baris menu (Mac) atau di dekat jam (Windows).
+   - **Mac:** klik dua kali `ibis-connector-mac.zip` untuk membukanya. Seret `ibis-connector` ke folder **Applications**. Aplikasi ini belum ditandatangani Apple, jadi Mac akan menolak saat pertama dibuka. Lakukan ini sekali saja: di Finder, **klik kanan** `ibis-connector`, pilih **Open**, lalu klik **Open** lagi di jendela peringatan. Jika masih ditolak: buka **System Settings > Privacy & Security**, cari pesan tentang ibis-connector, lalu klik **Open Anyway**. Aplikasi ini tidak punya ikon di Dock, hanya ikon di baris menu.
 3. Buka juga aplikasi **ibisOffice** dan biarkan tetap terbuka.
 
 ## Langkah 2. Masukkan kode dari admin
