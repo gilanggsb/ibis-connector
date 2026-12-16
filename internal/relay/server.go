@@ -68,6 +68,12 @@ type Config struct {
 	AuthToken string
 	// DeviceAuth checks a Connector device token. A nil func rejects all.
 	DeviceAuth func(token string) bool
+	// DeviceLookup maps a device token to a device key ("user/device"). It is
+	// used for /connect when DeviceAuth does not accept the token. Optional.
+	DeviceLookup func(token string) (key string, ok bool)
+	// MiraLookup maps a per-device MIRA token to a device key. It is used for
+	// /mcp when AuthToken does not match. Optional.
+	MiraLookup func(token string) (key string, ok bool)
 	// PairHandler, if set, is served at /pair (see PairStore.PairHandler).
 	PairHandler http.Handler
 	// Timeout is the max wait for a response from the Connector. Default 120 s.
@@ -80,7 +86,8 @@ type Server struct {
 	Hub *Hub
 
 	mu       sync.Mutex
-	sessions map[string]struct{}
+	sessions map[string]string // session id -> owner device key ("" = legacy)
+	devHubs  map[string]*Hub   // device key -> that device's Hub
 }
 
 // NewServer creates a Server with a fresh Hub.
@@ -88,7 +95,7 @@ func NewServer(cfg Config) *Server {
 	if cfg.Timeout <= 0 {
 		cfg.Timeout = 120 * time.Second
 	}
-	return &Server{cfg: cfg, Hub: NewHub(), sessions: make(map[string]struct{})}
+	return &Server{cfg: cfg, Hub: NewHub(), sessions: make(map[string]string), devHubs: make(map[string]*Hub)}
 }
 
 // Handler returns the HTTP routes.
@@ -117,19 +124,43 @@ func tokenEq(got, want string) bool {
 	return subtle.ConstantTimeCompare([]byte(got), []byte(want)) == 1
 }
 
+// hubFor returns the Hub of a device key, creating it on first use.
+func (s *Server) hubFor(key string) *Hub {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	h := s.devHubs[key]
+	if h == nil {
+		h = NewHub()
+		s.devHubs[key] = h
+	}
+	return h
+}
+
 func (s *Server) handleMCP(w http.ResponseWriter, r *http.Request) {
-	if !tokenEq(bearer(r), s.cfg.AuthToken) {
+	tok := bearer(r)
+	var hub *Hub
+	var owner string
+	if tokenEq(tok, s.cfg.AuthToken) {
+		hub = s.Hub
+	} else if s.cfg.MiraLookup != nil && tok != "" {
+		if key, ok := s.cfg.MiraLookup(tok); ok {
+			hub, owner = s.hubFor(key), key
+		}
+	}
+	if hub == nil {
 		w.Header().Set("WWW-Authenticate", `Bearer`)
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
 	switch r.Method {
 	case http.MethodPost:
-		s.handlePost(w, r)
+		s.handlePost(w, r, hub, owner)
 	case http.MethodDelete:
 		if id := r.Header.Get(headerSession); id != "" {
 			s.mu.Lock()
-			delete(s.sessions, id)
+			if s.sessions[id] == owner {
+				delete(s.sessions, id)
+			}
 			s.mu.Unlock()
 		}
 		w.WriteHeader(http.StatusNoContent)
@@ -139,7 +170,7 @@ func (s *Server) handleMCP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (s *Server) handlePost(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handlePost(w http.ResponseWriter, r *http.Request, hub *Hub, owner string) {
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBodyBytes))
 	if err != nil {
 		writeRPCError(w, http.StatusBadRequest, nil, codeBad, "cannot read request body")
@@ -160,9 +191,9 @@ func (s *Server) handlePost(w http.ResponseWriter, r *http.Request) {
 	// Session check. A missing header is tolerated; an unknown one is not.
 	if sid := r.Header.Get(headerSession); sid != "" && head.Method != "initialize" {
 		s.mu.Lock()
-		_, ok := s.sessions[sid]
+		o, ok := s.sessions[sid]
 		s.mu.Unlock()
-		if !ok {
+		if !ok || o != owner {
 			// MCP spec: unknown session -> 404, the client then re-initializes.
 			http.Error(w, "unknown session", http.StatusNotFound)
 			return
@@ -171,7 +202,7 @@ func (s *Server) handlePost(w http.ResponseWriter, r *http.Request) {
 
 	// Notification, or a client response to a server request: forward, 202.
 	if head.Method == "" || !hasID {
-		if err := s.Hub.Notify(r.Context(), body); err != nil {
+		if err := hub.Notify(r.Context(), body); err != nil {
 			status := http.StatusBadGateway
 			code := codeInner
 			if errors.Is(err, ErrOffline) {
@@ -186,7 +217,7 @@ func (s *Server) handlePost(w http.ResponseWriter, r *http.Request) {
 
 	ctx, cancel := context.WithTimeout(r.Context(), s.cfg.Timeout)
 	defer cancel()
-	resp, err := s.Hub.Call(ctx, head.ID, body)
+	resp, err := hub.Call(ctx, head.ID, body)
 	if err != nil {
 		switch {
 		case errors.Is(err, ErrOffline):
@@ -204,7 +235,7 @@ func (s *Server) handlePost(w http.ResponseWriter, r *http.Request) {
 	if head.Method == "initialize" && !hasRPCError(resp) {
 		sid := newSessionID()
 		s.mu.Lock()
-		s.sessions[sid] = struct{}{}
+		s.sessions[sid] = owner
 		s.mu.Unlock()
 		w.Header().Set(headerSession, sid)
 	}
@@ -241,7 +272,15 @@ func writeRPCError(w http.ResponseWriter, status int, id json.RawMessage, code i
 
 func (s *Server) handleConnect(w http.ResponseWriter, r *http.Request) {
 	tok := bearer(r)
-	if tok == "" || s.cfg.DeviceAuth == nil || !s.cfg.DeviceAuth(tok) {
+	var hub *Hub
+	if tok != "" && s.cfg.DeviceAuth != nil && s.cfg.DeviceAuth(tok) {
+		hub = s.Hub
+	} else if tok != "" && s.cfg.DeviceLookup != nil {
+		if key, ok := s.cfg.DeviceLookup(tok); ok {
+			hub = s.hubFor(key)
+		}
+	}
+	if hub == nil {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
@@ -251,10 +290,10 @@ func (s *Server) handleConnect(w http.ResponseWriter, r *http.Request) {
 	}
 	ws.SetReadLimit(maxBodyBytes)
 	c := &connection{ws: ws, done: make(chan struct{})}
-	s.Hub.attach(c)
+	hub.attach(c)
 	log.Printf("relay: connector attached from %s", r.RemoteAddr)
-	s.Hub.readLoop(r.Context(), c)
-	s.Hub.detach(c)
+	hub.readLoop(r.Context(), c)
+	hub.detach(c)
 	_ = ws.CloseNow()
 	log.Printf("relay: connector detached")
 }

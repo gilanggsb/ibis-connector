@@ -278,3 +278,181 @@ func TestDisconnectGoesOffline(t *testing.T) {
 		t.Fatalf("body %s", body)
 	}
 }
+
+// addTestDevice stores a device with known tokens (only hashes are written).
+func addTestDevice(t *testing.T, p *PairStore, user, device, devTok, miraTokVal string) {
+	t.Helper()
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	f, err := p.load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Devices = append(f.Devices, Device{
+		ID: user + "-" + device, User: user, Device: device,
+		DeviceTokenHash: hashHex(devTok), MiraTokenHash: hashHex(miraTokVal),
+		Created: time.Now(),
+	})
+	if err := p.save(f); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func newMultiServer(t *testing.T) *httptest.Server {
+	t.Helper()
+	p := NewPairStore(t.TempDir() + "/store.json")
+	addTestDevice(t, p, "alice", "laptop", "dev-a", "mira-a")
+	addTestDevice(t, p, "bob", "laptop", "dev-b", "mira-b")
+	s := NewServer(Config{
+		AuthToken:    miraTok,
+		DeviceAuth:   func(tok string) bool { return tok == deviceTok },
+		DeviceLookup: p.LookupDeviceToken,
+		MiraLookup:   p.LookupMiraToken,
+		Timeout:      5 * time.Second,
+	})
+	ts := httptest.NewServer(s.Handler())
+	t.Cleanup(ts.Close)
+	return ts
+}
+
+// namedConnector answers every request with {"who": name}.
+func namedConnector(t *testing.T, ts *httptest.Server, tok, name string) *websocket.Conn {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	url := "ws" + strings.TrimPrefix(ts.URL, "http") + "/connect"
+	c, _, err := websocket.Dial(ctx, url, &websocket.DialOptions{
+		HTTPHeader: http.Header{"Authorization": {"Bearer " + tok}},
+	})
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	t.Cleanup(func() { _ = c.CloseNow() })
+	go func() {
+		for {
+			_, data, err := c.Read(context.Background())
+			if err != nil {
+				return
+			}
+			env, _ := proto.ParseEnvelope(data)
+			var h rpcHead
+			_ = json.Unmarshal(env.Payload, &h)
+			if len(h.ID) == 0 {
+				continue
+			}
+			res := `{"jsonrpc":"2.0","id":` + string(h.ID) + `,"result":{"who":"` + name + `"}}`
+			out, _ := proto.Envelope{Type: proto.TypeMCP, Payload: json.RawMessage(res)}.Marshal()
+			_ = c.Write(context.Background(), websocket.MessageText, out)
+		}
+	}()
+	return c
+}
+
+const callBody = `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`
+
+func TestMultiUserRoutesToOwnConnector(t *testing.T) {
+	ts := newMultiServer(t)
+	namedConnector(t, ts, "dev-a", "alice")
+	namedConnector(t, ts, "dev-b", "bob")
+	time.Sleep(100 * time.Millisecond)
+
+	_, body := post(t, ts, "mira-a", "", callBody)
+	if !strings.Contains(body, `"who":"alice"`) {
+		t.Fatalf("token A got %s", body)
+	}
+	_, body = post(t, ts, "mira-b", "", callBody)
+	if !strings.Contains(body, `"who":"bob"`) {
+		t.Fatalf("token B got %s", body)
+	}
+}
+
+func TestMultiUserTokenCannotCrossAndUnknownIs401(t *testing.T) {
+	ts := newMultiServer(t)
+	namedConnector(t, ts, "dev-b", "bob") // only B is online
+	time.Sleep(100 * time.Millisecond)
+
+	// A's token must not reach B's connector: A is offline.
+	_, body := post(t, ts, "mira-a", "", callBody)
+	if strings.Contains(body, "bob") || !strings.Contains(body, "offline") {
+		t.Fatalf("token A reached B or no offline error: %s", body)
+	}
+	// A device token is not a MIRA token, and an unknown token is rejected.
+	for _, tok := range []string{"dev-b", "nope"} {
+		if resp, _ := post(t, ts, tok, "", callBody); resp.StatusCode != 401 {
+			t.Fatalf("token %q status %d, want 401", tok, resp.StatusCode)
+		}
+	}
+	// A MIRA token is not accepted on /connect.
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(ts.URL, "http")+"/connect", &websocket.DialOptions{
+		HTTPHeader: http.Header{"Authorization": {"Bearer mira-a"}},
+	})
+	if err == nil {
+		t.Fatal("MIRA token accepted on /connect")
+	}
+}
+
+func TestMultiUserOfflineError(t *testing.T) {
+	ts := newMultiServer(t)
+	resp, body := post(t, ts, "mira-a", "", callBody)
+	if resp.StatusCode != 200 || !strings.Contains(body, `"code":-32000`) || !strings.Contains(body, "offline") {
+		t.Fatalf("got %d %s", resp.StatusCode, body)
+	}
+}
+
+func TestMultiUserReplaceOnlySameDevice(t *testing.T) {
+	ts := newMultiServer(t)
+	old := namedConnector(t, ts, "dev-a", "alice-old")
+	namedConnector(t, ts, "dev-b", "bob")
+	time.Sleep(100 * time.Millisecond)
+	namedConnector(t, ts, "dev-a", "alice-new")
+	time.Sleep(100 * time.Millisecond)
+
+	_, body := post(t, ts, "mira-a", "", callBody)
+	if !strings.Contains(body, `"who":"alice-new"`) {
+		t.Fatalf("A got %s", body)
+	}
+	_, body = post(t, ts, "mira-b", "", callBody)
+	if !strings.Contains(body, `"who":"bob"`) {
+		t.Fatalf("B was affected: %s", body)
+	}
+	// The old A connector was closed by the relay.
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if _, _, err := old.Read(ctx); err == nil {
+		t.Fatal("old connector still open")
+	}
+}
+
+func TestLegacySingleTokenStillWorksInMultiServer(t *testing.T) {
+	ts := newMultiServer(t)
+	namedConnector(t, ts, deviceTok, "legacy")
+	time.Sleep(100 * time.Millisecond)
+	_, body := post(t, ts, miraTok, "", callBody)
+	if !strings.Contains(body, `"who":"legacy"`) {
+		t.Fatalf("legacy got %s", body)
+	}
+}
+
+func TestSessionNotUsableByOtherDevice(t *testing.T) {
+	ts := newMultiServer(t)
+	namedConnector(t, ts, "dev-a", "alice")
+	namedConnector(t, ts, "dev-b", "bob")
+	namedConnector(t, ts, deviceTok, "legacy")
+	time.Sleep(100 * time.Millisecond)
+
+	resp, _ := post(t, ts, "mira-a", "", `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`)
+	sid := resp.Header.Get(headerSession)
+	if sid == "" {
+		t.Fatal("no session id")
+	}
+	if r, _ := post(t, ts, "mira-a", sid, callBody); r.StatusCode != 200 {
+		t.Fatalf("owner got %d", r.StatusCode)
+	}
+	for _, tok := range []string{"mira-b", miraTok} {
+		if r, _ := post(t, ts, tok, sid, callBody); r.StatusCode != 404 {
+			t.Fatalf("token %q got %d, want 404", tok, r.StatusCode)
+		}
+	}
+}

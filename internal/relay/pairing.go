@@ -32,9 +32,21 @@ type codeEntry struct {
 	Expires time.Time `json:"expires"`
 }
 
+// Device is one paired device. Only hashes of its tokens are stored.
+type Device struct {
+	ID              string    `json:"id"`
+	User            string    `json:"user"`
+	Device          string    `json:"device"`
+	DeviceTokenHash string    `json:"device_token_hash"`
+	MiraTokenHash   string    `json:"mira_token_hash"`
+	Created         time.Time `json:"created"`
+	LastSeen        time.Time `json:"last_seen"`
+}
+
 type storeFile struct {
-	Tokens []string    `json:"tokens"` // sha256 hex of device tokens (raw tokens are never stored)
-	Codes  []codeEntry `json:"codes"`  // sha256 hex of pending pairing codes
+	Devices []Device    `json:"devices,omitempty"`
+	Tokens  []string    `json:"tokens"` // sha256 hex of device tokens (raw tokens are never stored)
+	Codes   []codeEntry `json:"codes"`  // sha256 hex of pending pairing codes
 }
 
 // PairStore keeps hashed device tokens and pending pairing codes in a JSON
@@ -185,6 +197,38 @@ func (p *PairStore) Verify(token string) bool {
 		ok |= subtle.ConstantTimeCompare([]byte(h), want)
 	}
 	return ok == 1
+}
+
+// lookupDevice finds the device whose chosen token hash matches token. It
+// compares every stored hash in constant time. It returns the key "user/device".
+func (p *PairStore) lookupDevice(token string, pick func(Device) string) (string, bool) {
+	if token == "" {
+		return "", false
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	f, err := p.load()
+	if err != nil {
+		return "", false
+	}
+	want := []byte(hashHex(token))
+	key, found := "", false
+	for _, d := range f.Devices {
+		if subtle.ConstantTimeCompare([]byte(pick(d)), want) == 1 {
+			key, found = d.User+"/"+d.Device, true
+		}
+	}
+	return key, found
+}
+
+// LookupDeviceToken maps a Connector device token to its device key.
+func (p *PairStore) LookupDeviceToken(token string) (string, bool) {
+	return p.lookupDevice(token, func(d Device) string { return d.DeviceTokenHash })
+}
+
+// LookupMiraToken maps a MIRA token to its device key.
+func (p *PairStore) LookupMiraToken(token string) (string, bool) {
+	return p.lookupDevice(token, func(d Device) string { return d.MiraTokenHash })
 }
 
 // Revoke removes all device tokens and pending codes.
