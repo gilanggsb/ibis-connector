@@ -194,50 +194,69 @@ func (s *Server) handleMCP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handlePost(w http.ResponseWriter, r *http.Request, hub *Hub, owner string) {
+	body, head, ok := readRPC(w, r)
+	if !ok {
+		return
+	}
+	if !s.sessionOK(r, head, owner) {
+		// MCP spec: unknown session -> 404, the client then re-initializes.
+		http.Error(w, "unknown session", http.StatusNotFound)
+		return
+	}
+	// Notification, or a client response to a server request: forward, 202.
+	hasID := len(head.ID) > 0 && string(head.ID) != "null"
+	if head.Method == "" || !hasID {
+		forwardNotification(w, r, hub, body)
+		return
+	}
+	s.forwardCall(w, r, hub, owner, head, body)
+}
+
+// readRPC reads and checks the request body. On failure it writes the error
+// and returns ok=false.
+func readRPC(w http.ResponseWriter, r *http.Request) (body []byte, head rpcHead, ok bool) {
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, proto.MaxMessage))
 	if err != nil {
 		writeRPCError(w, http.StatusBadRequest, nil, codeBad, "cannot read request body")
-		return
+		return nil, head, false
 	}
-	trimmed := strings.TrimSpace(string(body))
-	if strings.HasPrefix(trimmed, "[") {
+	if strings.HasPrefix(strings.TrimSpace(string(body)), "[") {
 		writeRPCError(w, http.StatusBadRequest, nil, codeBad, "JSON-RPC batches are not supported")
-		return
+		return nil, head, false
 	}
-	var head rpcHead
 	if err := json.Unmarshal(body, &head); err != nil {
 		writeRPCError(w, http.StatusBadRequest, nil, codeBad, "invalid JSON")
+		return nil, head, false
+	}
+	return body, head, true
+}
+
+// sessionOK checks the session header. A missing header is tolerated; an
+// unknown one, or one owned by another device, is not.
+func (s *Server) sessionOK(r *http.Request, head rpcHead, owner string) bool {
+	sid := r.Header.Get(headerSession)
+	if sid == "" || head.Method == "initialize" {
+		return true
+	}
+	s.mu.Lock()
+	o, ok := s.sessions[sid]
+	s.mu.Unlock()
+	return ok && o == owner
+}
+
+func forwardNotification(w http.ResponseWriter, r *http.Request, hub *Hub, body []byte) {
+	if err := hub.Notify(r.Context(), body); err != nil {
+		status, code := http.StatusBadGateway, codeInner
+		if errors.Is(err, ErrOffline) {
+			status, code = http.StatusServiceUnavailable, codeOffline
+		}
+		writeRPCError(w, status, nil, code, err.Error())
 		return
 	}
-	hasID := len(head.ID) > 0 && string(head.ID) != "null"
+	w.WriteHeader(http.StatusAccepted)
+}
 
-	// Session check. A missing header is tolerated; an unknown one is not.
-	if sid := r.Header.Get(headerSession); sid != "" && head.Method != "initialize" {
-		s.mu.Lock()
-		o, ok := s.sessions[sid]
-		s.mu.Unlock()
-		if !ok || o != owner {
-			// MCP spec: unknown session -> 404, the client then re-initializes.
-			http.Error(w, "unknown session", http.StatusNotFound)
-			return
-		}
-	}
-
-	// Notification, or a client response to a server request: forward, 202.
-	if head.Method == "" || !hasID {
-		if err := hub.Notify(r.Context(), body); err != nil {
-			status := http.StatusBadGateway
-			code := codeInner
-			if errors.Is(err, ErrOffline) {
-				status, code = http.StatusServiceUnavailable, codeOffline
-			}
-			writeRPCError(w, status, nil, code, err.Error())
-			return
-		}
-		w.WriteHeader(http.StatusAccepted)
-		return
-	}
-
+func (s *Server) forwardCall(w http.ResponseWriter, r *http.Request, hub *Hub, owner string, head rpcHead, body []byte) {
 	ctx, cancel := context.WithTimeout(r.Context(), s.cfg.Timeout)
 	defer cancel()
 	resp, err := hub.Call(ctx, head.ID, body)
@@ -254,7 +273,6 @@ func (s *Server) handlePost(w http.ResponseWriter, r *http.Request, hub *Hub, ow
 		}
 		return
 	}
-
 	if head.Method == "initialize" && !hasRPCError(resp) {
 		sid := newSessionID()
 		s.mu.Lock()

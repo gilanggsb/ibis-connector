@@ -35,7 +35,7 @@ _Run or resume: read `references/plan-execute.md`._
 - Edge cases: window boundary exactly at limit: blocked
 - Verify: `go test -race ./internal/... ` -> ok
 
-### [ ] T3. Split long functions and files (relay)
+### [x] T3. Split long functions and files (relay)
 - Waits on: T2
 - Files: cmd/relay/{main.go,cli.go (new)}, internal/relay/{audit.go (new),admin.go,server.go,pairing.go,access_test.go (new),admin_test.go}
 - Interface: main dispatches to `runServe/runPair/runUsers/runRevoke`; RedeemPair, handlePost each ≤ 40 lines via helpers

@@ -1,7 +1,6 @@
 package relay
 
 import (
-	"bufio"
 	"embed"
 	"encoding/json"
 	"errors"
@@ -9,7 +8,6 @@ import (
 	"io/fs"
 	"net/http"
 	"net/url"
-	"os"
 	"strings"
 	"sync"
 	"time"
@@ -23,17 +21,7 @@ const (
 		"frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
 	adminMaxBody   = 4 << 10
 	adminRatePerMn = 60
-	auditMaxLines  = 200
 )
-
-// AuditEntry is one line of the append-only audit log.
-type AuditEntry struct {
-	Time   time.Time `json:"time"`
-	Who    string    `json:"who"`    // Access email
-	Action string    `json:"action"` // pair, revoke
-	Target string    `json:"target"` // user/device, or user
-	Detail string    `json:"detail,omitempty"`
-}
 
 // Admin serves the admin UI and its JSON API. Every request needs a valid
 // Cloudflare Access JWT. Build it only when Access is configured; without it,
@@ -302,45 +290,4 @@ func (a *Admin) doRevoke(who string, body []byte) (any, error) {
 	}
 	a.audit(AuditEntry{Who: who, Action: "revoke", Target: target})
 	return map[string]int{"revoked": n}, nil
-}
-
-func (a *Admin) audit(e AuditEntry) {
-	e.Time = a.now().UTC()
-	b, _ := json.Marshal(e)
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	f, err := os.OpenFile(a.AuditPath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
-	if err != nil {
-		return
-	}
-	defer f.Close()
-	_, _ = f.Write(append(b, '\n'))
-}
-
-func (a *Admin) listAudit(w http.ResponseWriter) func() {
-	return func() {
-		a.mu.Lock()
-		f, err := os.Open(a.AuditPath)
-		a.mu.Unlock()
-		out := []AuditEntry{}
-		if err == nil {
-			defer f.Close()
-			sc := bufio.NewScanner(f)
-			sc.Buffer(make([]byte, 64<<10), 1<<20)
-			for sc.Scan() {
-				var e AuditEntry
-				if json.Unmarshal(sc.Bytes(), &e) == nil {
-					out = append(out, e)
-					if len(out) > auditMaxLines {
-						out = out[1:]
-					}
-				}
-			}
-		}
-		// Newest first.
-		for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
-			out[i], out[j] = out[j], out[i]
-		}
-		writeJSON(w, out)
-	}
 }

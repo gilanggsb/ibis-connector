@@ -248,48 +248,20 @@ func (p *PairStore) RedeemPair(code string) (Paired, error) {
 	var res Paired
 	err := p.updateLocked(func(f *storeFile) error {
 		f.Codes = pruneCodes(f.Codes, now)
-		idx := -1
-		for i, c := range f.Codes {
-			if subtle.ConstantTimeCompare([]byte(c.Hash), []byte(want)) == 1 {
-				idx = i
-			}
-		}
-		if idx < 0 {
+		ce, ok := takeCode(f, want)
+		if !ok {
 			p.wrong.add("", now)
 			// Persist the pruning; the error return below skips the save,
 			// so do it here.
 			_ = p.save(*f)
 			return ErrInvalidCode
 		}
-		ce := f.Codes[idx]
-		f.Codes = append(f.Codes[:idx], f.Codes[idx+1:]...)
-
-		token, err := randToken()
+		d, paired, err := newDevice(ce, now)
 		if err != nil {
 			return err
 		}
-		res = Paired{Token: token, User: ce.User, Device: ce.Device}
-		mira, err := randToken()
-		if err != nil {
-			return err
-		}
-		res.MiraToken = mira
-		id, err := randToken()
-		if err != nil {
-			return err
-		}
-		d := Device{
-			ID: id[:12], User: ce.User, Device: ce.Device,
-			DeviceTokenHash: hashHex(token), MiraTokenHash: hashHex(mira), Created: now,
-		}
-		for i := range f.Devices {
-			if f.Devices[i].User == ce.User && f.Devices[i].Device == ce.Device {
-				d.ID = f.Devices[i].ID
-				f.Devices[i] = d
-				return nil
-			}
-		}
-		f.Devices = append(f.Devices, d)
+		res = paired
+		upsertDevice(f, d)
 		return nil
 	})
 	if err != nil {
@@ -299,6 +271,56 @@ func (p *PairStore) RedeemPair(code string) (Paired, error) {
 		p.OnPaired(res.User + "/" + res.Device)
 	}
 	return res, nil
+}
+
+// takeCode removes the code entry whose hash matches want and returns it.
+// It compares every entry in constant time.
+func takeCode(f *storeFile, want string) (codeEntry, bool) {
+	idx := -1
+	for i, c := range f.Codes {
+		if subtle.ConstantTimeCompare([]byte(c.Hash), []byte(want)) == 1 {
+			idx = i
+		}
+	}
+	if idx < 0 {
+		return codeEntry{}, false
+	}
+	ce := f.Codes[idx]
+	f.Codes = append(f.Codes[:idx], f.Codes[idx+1:]...)
+	return ce, true
+}
+
+// newDevice makes fresh tokens for the device a code was issued for.
+func newDevice(ce codeEntry, now time.Time) (Device, Paired, error) {
+	token, err := randToken()
+	if err != nil {
+		return Device{}, Paired{}, err
+	}
+	mira, err := randToken()
+	if err != nil {
+		return Device{}, Paired{}, err
+	}
+	id, err := randToken()
+	if err != nil {
+		return Device{}, Paired{}, err
+	}
+	d := Device{
+		ID: id[:12], User: ce.User, Device: ce.Device,
+		DeviceTokenHash: hashHex(token), MiraTokenHash: hashHex(mira), Created: now,
+	}
+	return d, Paired{Token: token, MiraToken: mira, User: ce.User, Device: ce.Device}, nil
+}
+
+// upsertDevice replaces the entry of the same user/device (keeping its ID) or appends d.
+func upsertDevice(f *storeFile, d Device) {
+	for i := range f.Devices {
+		if f.Devices[i].User == d.User && f.Devices[i].Device == d.Device {
+			d.ID = f.Devices[i].ID
+			f.Devices[i] = d
+			return
+		}
+	}
+	f.Devices = append(f.Devices, d)
 }
 
 // lookupDevice finds the device whose chosen token hash matches token. It
