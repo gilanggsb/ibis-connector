@@ -77,6 +77,10 @@ type PairStore struct {
 	path string
 	now  func() time.Time
 
+	// OnPaired, if set, is called after a per-device code is redeemed, with the
+	// device key "user/device". The server uses it to drop the old Connector.
+	OnPaired func(key string)
+
 	mu    sync.Mutex
 	wrong []time.Time // times of recent wrong attempts
 }
@@ -286,6 +290,9 @@ func (p *PairStore) RedeemPair(code string) (Paired, error) {
 	})
 	if err != nil {
 		return Paired{}, err
+	}
+	if res.User != "" && p.OnPaired != nil {
+		p.OnPaired(res.User + "/" + res.Device)
 	}
 	return res, nil
 }

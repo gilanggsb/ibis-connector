@@ -17,6 +17,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/local/mira-ibis-bridge/internal/relay"
@@ -34,6 +35,7 @@ func main() {
 	storePath := fs.String("store", "relay-tokens.json", "path of the hashed device token store")
 	user := fs.String("user", "", "user name (pair, revoke)")
 	device := fs.String("device", "", "device name (pair, revoke)")
+	auditPath := fs.String("audit", "relay-audit.jsonl", "path of the admin audit log (JSONL, append-only)")
 	_ = fs.Parse(args)
 
 	store := relay.NewPairStore(*storePath)
@@ -110,7 +112,18 @@ func main() {
 		log.Printf("reset presence: %v", err)
 	}
 
-	srv := relay.NewServer(relay.Config{
+	// The admin UI is off unless Cloudflare Access is configured.
+	var admin *relay.Admin
+	team, aud := os.Getenv("RELAY_ACCESS_TEAM_DOMAIN"), os.Getenv("RELAY_ACCESS_AUD")
+	if team != "" && aud != "" {
+		admin = relay.NewAdmin(store, relay.NewAccessVerifier(team, aud),
+			strings.Split(os.Getenv("RELAY_ADMIN_EMAILS"), ","), *auditPath)
+		log.Printf("admin UI on at /admin/ (Access team %s)", team)
+	} else {
+		log.Print("admin UI off: set RELAY_ACCESS_TEAM_DOMAIN and RELAY_ACCESS_AUD to enable it")
+	}
+
+	cfg := relay.Config{
 		AuthToken:    authToken,
 		DeviceAuth:   store.Verify,
 		DeviceLookup: store.LookupDeviceToken,
@@ -122,9 +135,18 @@ func main() {
 			}
 		},
 		PairHandler: store.PairHandler(),
-	})
+	}
+	if admin != nil {
+		cfg.Admin = admin
+	}
+	srv := relay.NewServer(cfg)
+	store.OnPaired = srv.DisconnectDevice // re-pairing drops the old Connector at once
+	if admin != nil {
+		admin.Online, admin.Disconnect = srv.DeviceOnline, srv.DisconnectDevice
+	}
 	go func() {
-		for range time.Tick(10 * time.Second) {
+		// A short interval makes `relay revoke` (a separate process) take effect fast.
+		for range time.Tick(time.Second) {
 			srv.Sweep()
 		}
 	}()

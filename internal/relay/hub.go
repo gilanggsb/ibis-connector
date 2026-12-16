@@ -82,7 +82,9 @@ func (h *Hub) Close() {
 	c := h.active
 	h.mu.Unlock()
 	if c != nil {
-		_ = c.ws.Close(websocket.StatusPolicyViolation, "device revoked")
+		// CloseNow drops the socket without waiting for the peer, so a
+		// revoked Connector is gone at once.
+		_ = c.ws.CloseNow()
 	}
 }
 

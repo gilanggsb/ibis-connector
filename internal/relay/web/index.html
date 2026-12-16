@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Ibis relay admin</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="/admin/style.css">
+<script src="/admin/app.js" defer></script>
+</head>
+<body>
+<header><h1>Ibis relay admin</h1><span id="me"></span></header>
+<main>
+<section>
+<h2>Create pairing code</h2>
+<form id="pair-form">
+<label>User <input id="p-user" required pattern="[a-z0-9][a-z0-9_-]{0,31}" maxlength="32" autocomplete="off"></label>
+<label>Device <input id="p-device" required pattern="[a-z0-9][a-z0-9_-]{0,31}" maxlength="32" autocomplete="off"></label>
+<button type="submit">Create code</button>
+</form>
+<p id="code-box" hidden>Pairing code (shown once): <strong id="code"></strong> <span id="code-note"></span></p>
+<p id="msg" role="status"></p>
+</section>
+<section>
+<h2>Devices</h2>
+<table id="devices"><thead><tr><th>User</th><th>Device</th><th>State</th><th>Last seen</th><th></th></tr></thead><tbody></tbody></table>
+</section>
+<section>
+<h2>Audit log</h2>
+<table id="audit"><thead><tr><th>Time</th><th>Who</th><th>Action</th><th>Target</th></tr></thead><tbody></tbody></table>
+</section>
+</main>
+</body>
+</html>

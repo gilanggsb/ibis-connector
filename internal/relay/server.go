@@ -82,6 +82,8 @@ type Config struct {
 	OnPresence func(key string, online bool)
 	// PairHandler, if set, is served at /pair (see PairStore.PairHandler).
 	PairHandler http.Handler
+	// Admin, if set, is served under /admin/ (see Admin). Nil means /admin is off (404).
+	Admin http.Handler
 	// Timeout is the max wait for a response from the Connector. Default 120 s.
 	Timeout time.Duration
 }
@@ -112,6 +114,12 @@ func (s *Server) Handler() http.Handler {
 	if s.cfg.PairHandler != nil {
 		mux.Handle("/pair", s.cfg.PairHandler)
 	}
+	if s.cfg.Admin != nil {
+		mux.Handle("/admin/", s.cfg.Admin)
+		mux.HandleFunc("/admin", func(w http.ResponseWriter, r *http.Request) {
+			http.Redirect(w, r, "/admin/", http.StatusPermanentRedirect)
+		})
+	}
 	return mux
 }
 
@@ -140,6 +148,31 @@ func (s *Server) hubFor(key string) *Hub {
 		s.devHubs[key] = h
 	}
 	return h
+}
+
+// DeviceOnline reports whether a Connector is attached for the device key.
+func (s *Server) DeviceOnline(key string) bool {
+	s.mu.Lock()
+	h := s.devHubs[key]
+	s.mu.Unlock()
+	return h != nil && h.Connected()
+}
+
+// DisconnectDevice closes the Connector of a device at once and forgets its
+// sessions. Call it after revoke or re-pairing, so the old Connector cannot
+// keep serving requests until the next Sweep.
+func (s *Server) DisconnectDevice(key string) {
+	s.mu.Lock()
+	h := s.devHubs[key]
+	for sid, owner := range s.sessions {
+		if owner == key {
+			delete(s.sessions, sid)
+		}
+	}
+	s.mu.Unlock()
+	if h != nil {
+		h.Close()
+	}
 }
 
 // Sweep drops the in-memory hubs and sessions of devices that are no longer in
