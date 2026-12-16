@@ -22,6 +22,7 @@ const (
 	TrayNoIbis    = "ibisOffice not open"
 	TrayOffline   = "Offline"
 	TrayNotPaired = "Not paired"
+	TrayPaused    = "Disconnected (paused)"
 )
 
 // trayStatus maps the link state and the last child state to a tray text.
@@ -61,6 +62,7 @@ type Tray struct {
 	done   chan struct{}
 	link   string
 	child  string
+	gen    int // bridge generation; callbacks from older bridges are ignored
 
 	statusItem *systray.MenuItem
 }
@@ -88,6 +90,10 @@ func (t *Tray) onReady() {
 	pairItem := systray.AddMenuItem("Pair with code...", "Enter the 6-digit pairing code")
 	folderItem := systray.AddMenuItem("Choose folder...", "Folder ibisOffice may use")
 	loginItem := systray.AddMenuItemCheckbox("Start at login", "Start the Connector at login", false)
+	t.mu.Lock()
+	connected := !t.Cfg.Paused
+	t.mu.Unlock()
+	connItem := systray.AddMenuItemCheckbox("Connected", "Switch the connection on or off", connected)
 	systray.AddSeparator()
 	quitItem := systray.AddMenuItem("Quit", "Quit the Connector")
 
@@ -123,6 +129,14 @@ func (t *Tray) onReady() {
 				} else {
 					loginItem.Uncheck()
 				}
+			case <-connItem.ClickedCh:
+				want := !connItem.Checked()
+				if want {
+					connItem.Check()
+				} else {
+					connItem.Uncheck()
+				}
+				t.setPaused(!want)
 			case <-quitItem.ClickedCh:
 				systray.Quit()
 				return
@@ -134,17 +148,24 @@ func (t *Tray) onReady() {
 func (t *Tray) refresh() {
 	t.mu.Lock()
 	paired := t.Cfg.RelayURL != "" && t.Cfg.DeviceToken != ""
+	paused := t.Cfg.Paused
 	text := trayStatus(t.link, t.child)
 	t.mu.Unlock()
 	if !paired {
 		text = TrayNotPaired
+	} else if paused {
+		text = TrayPaused
 	}
 	t.statusItem.SetTitle("Status: " + text)
 	systray.SetTooltip("ibis Connector: " + text)
 }
 
-func (t *Tray) onStatus(state, _ string) {
+func (t *Tray) onStatus(gen int, state, _ string) {
 	t.mu.Lock()
+	if gen != t.gen {
+		t.mu.Unlock()
+		return
+	}
 	switch state {
 	case StatusChildExited, StatusStartFailed:
 		t.child = state
@@ -162,10 +183,12 @@ func (t *Tray) startBridge() {
 	t.stopBridge()
 	t.mu.Lock()
 	cfg := t.Cfg
+	t.gen++
+	gen := t.gen
 	t.link, t.child = "offline", ""
 	t.mu.Unlock()
 	t.refresh()
-	if cfg.RelayURL == "" || cfg.DeviceToken == "" {
+	if cfg.Paused || cfg.RelayURL == "" || cfg.DeviceToken == "" {
 		return
 	}
 	b, err := BuildBridge(cfg)
@@ -173,7 +196,7 @@ func (t *Tray) startBridge() {
 		log.Printf("tray: %v", err)
 		return
 	}
-	b.OnStatus = t.onStatus
+	b.OnStatus = func(state, detail string) { t.onStatus(gen, state, detail) }
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	t.mu.Lock()
@@ -195,6 +218,18 @@ func (t *Tray) stopBridge() {
 		cancel()
 		<-done
 	}
+}
+
+// setPaused saves the paused choice and stops or starts the bridge.
+func (t *Tray) setPaused(p bool) {
+	t.mu.Lock()
+	t.Cfg.Paused = p
+	cfg := t.Cfg
+	t.mu.Unlock()
+	if err := cfg.Save(t.CfgPath); err != nil {
+		log.Printf("tray: save config: %v", err)
+	}
+	t.startBridge()
 }
 
 func (t *Tray) pairDialog() {
@@ -220,6 +255,7 @@ func (t *Tray) pairDialog() {
 	}
 	t.mu.Lock()
 	t.Cfg.RelayURL, t.Cfg.DeviceToken = relay, tok
+	t.Cfg.Paused = false
 	cfg := t.Cfg
 	t.mu.Unlock()
 	if err := cfg.Save(t.CfgPath); err != nil {

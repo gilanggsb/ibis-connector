@@ -30,6 +30,8 @@ type Config struct {
 	AllowDir string `json:"allow_dir"`
 	// IbisPath overrides the ibisOffice executable search.
 	IbisPath string `json:"ibis_path,omitempty"`
+	// Paused means the user switched the bridge off in the tray.
+	Paused bool `json:"paused,omitempty"`
 }
 
 // DefaultConfigPath returns the per-user config file path.

@@ -278,7 +278,7 @@ func TestPairAndConfig(t *testing.T) {
 	}
 
 	path := filepath.Join(t.TempDir(), "sub", "config.json")
-	want := Config{RelayURL: ts.URL, DeviceToken: tok, AllowDir: "/tmp/x", IbisPath: "/bin/ibis"}
+	want := Config{RelayURL: ts.URL, DeviceToken: tok, AllowDir: "/tmp/x", IbisPath: "/bin/ibis", Paused: true}
 	if err := want.Save(path); err != nil {
 		t.Fatal(err)
 	}
