@@ -57,11 +57,11 @@ func main() {
 		if cfg.RelayURL == "" {
 			log.Fatal("--relay is needed with --pair (or set relay_url in the config)")
 		}
-		tok, err := connector.Pair(ctx, cfg.RelayURL, *pairCode)
+		res, err := connector.PairFull(ctx, cfg.RelayURL, *pairCode)
 		if err != nil {
 			log.Fatal(err)
 		}
-		cfg.DeviceToken = tok
+		cfg.Apply(res)
 		if err := cfg.Save(path); err != nil {
 			log.Fatalf("save config: %v", err)
 		}

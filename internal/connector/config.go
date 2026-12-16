@@ -26,6 +26,11 @@ type Config struct {
 	RelayURL string `json:"relay_url"`
 	// DeviceToken is the token received from /pair.
 	DeviceToken string `json:"device_token"`
+	// MiraToken is the bearer token for MIRA (per-device pairing only).
+	MiraToken string `json:"mira_token,omitempty"`
+	// User and Device are the names chosen by the admin at pairing.
+	User   string `json:"user,omitempty"`
+	Device string `json:"device,omitempty"`
 	// AllowDir is passed to ibisOffice as --allow-dir.
 	AllowDir string `json:"allow_dir"`
 	// IbisPath overrides the ibisOffice executable search.
@@ -149,33 +154,69 @@ func endpoint(relayURL, path string, wantWS bool) (string, error) {
 	return u.String(), nil
 }
 
+// PairResult is the answer of POST /pair.
+type PairResult struct {
+	Token     string `json:"token"`
+	MiraToken string `json:"mira_token,omitempty"`
+	User      string `json:"user,omitempty"`
+	Device    string `json:"device,omitempty"`
+}
+
+// Apply stores the pairing result in c. A legacy code has no MIRA token, so
+// the old MIRA fields are cleared.
+func (c *Config) Apply(r PairResult) {
+	c.DeviceToken = r.Token
+	c.MiraToken, c.User, c.Device = r.MiraToken, r.User, r.Device
+}
+
+// MiraSetup returns the text to paste into MIRA's MCP Servers form, one field
+// per line. It returns false if the config has no MIRA token.
+func (c Config) MiraSetup() (string, bool) {
+	if c.MiraToken == "" || c.RelayURL == "" {
+		return "", false
+	}
+	u, err := endpoint(c.RelayURL, "/mcp", false)
+	if err != nil {
+		return "", false
+	}
+	name := "ibis"
+	if c.Device != "" {
+		name = "ibis_" + c.Device
+	}
+	return "Name: " + name + "\nTransport: http\nURL: " + u + "\nAuth token: " + c.MiraToken + "\n", true
+}
+
 // Pair exchanges a pairing code for a device token at POST <relay>/pair.
 func Pair(ctx context.Context, relayURL, code string) (string, error) {
+	r, err := PairFull(ctx, relayURL, code)
+	return r.Token, err
+}
+
+// PairFull is like Pair but returns the whole answer (MIRA token, names).
+func PairFull(ctx context.Context, relayURL, code string) (PairResult, error) {
+	var out PairResult
 	pairURL, err := endpoint(relayURL, "/pair", false)
 	if err != nil {
-		return "", err
+		return out, err
 	}
 	body, _ := json.Marshal(map[string]string{"code": strings.TrimSpace(code)})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, pairURL, bytes.NewReader(body))
 	if err != nil {
-		return "", err
+		return out, err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	client := &http.Client{Timeout: 30 * time.Second}
 	resp, err := client.Do(req)
 	if err != nil {
-		return "", err
+		return out, err
 	}
 	defer resp.Body.Close()
 	data, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<16))
 	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("pairing failed: %s: %s", resp.Status, strings.TrimSpace(string(data)))
-	}
-	var out struct {
-		Token string `json:"token"`
+		return out, fmt.Errorf("pairing failed: %s: %s", resp.Status, strings.TrimSpace(string(data)))
 	}
 	if err := json.Unmarshal(data, &out); err != nil || out.Token == "" {
-		return "", errors.New("pairing failed: bad response from relay")
+		return PairResult{}, errors.New("pairing failed: bad response from relay")
 	}
-	return out.Token, nil
+	return out, nil
 }

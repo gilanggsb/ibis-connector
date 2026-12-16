@@ -47,6 +47,38 @@ func AskFolder(prompt string) (string, error) {
 	}
 }
 
+// CopyToClipboard puts text on the system clipboard.
+func CopyToClipboard(text string) error {
+	var cmd *exec.Cmd
+	switch runtime.GOOS {
+	case "darwin":
+		cmd = exec.Command("pbcopy")
+	case "windows":
+		cmd = exec.Command("powershell", "-NoProfile", "-Command", "$input | Set-Clipboard")
+	default:
+		cmd = exec.Command("xclip", "-selection", "clipboard")
+	}
+	cmd.Stdin = strings.NewReader(text)
+	return cmd.Run()
+}
+
+// ShowInfo shows a message box with an OK button.
+func ShowInfo(msg string) {
+	switch runtime.GOOS {
+	case "darwin":
+		_, _ = runDialog("osascript",
+			"-e", "on run argv",
+			"-e", `display dialog (item 1 of argv) with title "ibis Connector" buttons {"OK"} default button "OK"`,
+			"-e", "end run", msg)
+	case "windows":
+		_, _ = runDialog("powershell", "-NoProfile", "-Command",
+			"Add-Type -AssemblyName System.Windows.Forms; [void][System.Windows.Forms.MessageBox]::Show($env:IBIS_PROMPT, 'ibis Connector'); 'ok'",
+			"IBIS_PROMPT="+msg)
+	default:
+		_, _ = runDialog("zenity", "--info", "--title=ibis Connector", "--text="+msg)
+	}
+}
+
 // runDialog runs a helper program. For powershell, a trailing "NAME=value"
 // argument is passed as an environment variable instead of an argument.
 func runDialog(name string, args ...string) (string, error) {

@@ -89,6 +89,7 @@ func (t *Tray) onReady() {
 	systray.AddSeparator()
 	pairItem := systray.AddMenuItem("Pair with code...", "Enter the 6-digit pairing code")
 	folderItem := systray.AddMenuItem("Choose folder...", "Folder ibisOffice may use")
+	miraItem := systray.AddMenuItem("Copy MIRA setup", "Copy the MIRA MCP server fields")
 	loginItem := systray.AddMenuItemCheckbox("Start at login", "Start the Connector at login", false)
 	t.mu.Lock()
 	connected := !t.Cfg.Paused
@@ -115,6 +116,8 @@ func (t *Tray) onReady() {
 				t.pairDialog()
 			case <-folderItem.ClickedCh:
 				t.folderDialog()
+			case <-miraItem.ClickedCh:
+				t.copyMiraSetup(false)
 			case <-loginItem.ClickedCh:
 				if auto == nil {
 					continue
@@ -247,14 +250,15 @@ func (t *Tray) pairDialog() {
 	if err != nil {
 		return
 	}
-	tok, err := Pair(context.Background(), relay, code)
+	res, err := PairFull(context.Background(), relay, code)
 	if err != nil {
 		log.Printf("tray: %v", err)
 		_, _ = AskText("Pairing failed: " + err.Error() + "\nPress OK or Cancel to close.")
 		return
 	}
 	t.mu.Lock()
-	t.Cfg.RelayURL, t.Cfg.DeviceToken = relay, tok
+	t.Cfg.RelayURL = relay
+	t.Cfg.Apply(res)
 	t.Cfg.Paused = false
 	cfg := t.Cfg
 	t.mu.Unlock()
@@ -262,6 +266,28 @@ func (t *Tray) pairDialog() {
 		log.Printf("tray: save config: %v", err)
 	}
 	t.startBridge()
+	t.copyMiraSetup(true)
+}
+
+// copyMiraSetup copies the MIRA setup text and tells the user. After pairing
+// it stays silent when there is no MIRA token (legacy code).
+func (t *Tray) copyMiraSetup(afterPair bool) {
+	t.mu.Lock()
+	cfg := t.Cfg
+	t.mu.Unlock()
+	text, ok := cfg.MiraSetup()
+	if !ok {
+		if !afterPair {
+			ShowInfo("No MIRA setup yet. Pair this device with a code from your admin first.")
+		}
+		return
+	}
+	if err := CopyToClipboard(text); err != nil {
+		log.Printf("tray: clipboard: %v", err)
+		ShowInfo("Paste these fields in MIRA, MCP Servers:\n\n" + text)
+		return
+	}
+	ShowInfo("MIRA setup copied. Paste each line in MIRA, MCP Servers:\n\n" + text)
 }
 
 func (t *Tray) folderDialog() {
