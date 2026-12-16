@@ -76,6 +76,16 @@ func (h *Hub) attach(c *connection) {
 	}
 }
 
+// Close drops the active Connector (used when its device is revoked).
+func (h *Hub) Close() {
+	h.mu.Lock()
+	c := h.active
+	h.mu.Unlock()
+	if c != nil {
+		_ = c.ws.Close(websocket.StatusPolicyViolation, "device revoked")
+	}
+}
+
 // detach removes c if it is still the active Connector.
 func (h *Hub) detach(c *connection) {
 	h.mu.Lock()

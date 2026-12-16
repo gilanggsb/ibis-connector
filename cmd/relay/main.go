@@ -3,8 +3,12 @@
 // Usage:
 //
 //	relay [flags]          run the server
-//	relay pair [flags]     print a 6-digit pairing code (valid 10 minutes)
-//	relay revoke [flags]   remove all device tokens
+//	relay pair --user <u> --device <d>   print a 6-digit pairing code (valid 10 minutes)
+//	relay users                          list users, devices, online state
+//	relay revoke --user <u> [--device <d>]  remove one device or all devices of a user
+//
+// Without --user, `pair` makes a legacy single-token code and `revoke` removes
+// the legacy device tokens. Names match ^[a-z0-9][a-z0-9_-]{0,31}$.
 package main
 
 import (
@@ -21,43 +25,109 @@ import (
 func main() {
 	cmd := "serve"
 	args := os.Args[1:]
-	if len(args) > 0 && (args[0] == "pair" || args[0] == "revoke") {
+	if len(args) > 0 && (args[0] == "pair" || args[0] == "revoke" || args[0] == "users") {
 		cmd, args = args[0], args[1:]
 	}
 
 	fs := flag.NewFlagSet("relay", flag.ExitOnError)
 	listen := fs.String("listen", "127.0.0.1:8787", "listen address (put Caddy or nginx in front for TLS)")
 	storePath := fs.String("store", "relay-tokens.json", "path of the hashed device token store")
+	user := fs.String("user", "", "user name (pair, revoke)")
+	device := fs.String("device", "", "device name (pair, revoke)")
 	_ = fs.Parse(args)
 
 	store := relay.NewPairStore(*storePath)
 
 	switch cmd {
 	case "pair":
-		code, err := store.NewCode()
+		if (*user == "") != (*device == "") {
+			log.Fatal("pair needs both --user and --device (or neither for a legacy code)")
+		}
+		var code string
+		var err error
+		if *user == "" {
+			code, err = store.NewCode()
+		} else {
+			code, err = store.NewCodeFor(*user, *device)
+		}
 		if err != nil {
 			log.Fatal(err)
 		}
 		fmt.Printf("Pairing code: %s (valid for %s, single use)\n", code, relay.CodeTTL)
 		return
-	case "revoke":
-		if err := store.Revoke(); err != nil {
+	case "users":
+		devs, err := store.Devices()
+		if err != nil {
 			log.Fatal(err)
 		}
-		fmt.Println("All device tokens revoked.")
+		if len(devs) == 0 {
+			fmt.Println("No devices paired.")
+		}
+		last := ""
+		for _, d := range devs {
+			if d.User != last {
+				fmt.Println(d.User)
+				last = d.User
+			}
+			state := "offline"
+			if d.Online {
+				state = "online"
+			}
+			seen := "never"
+			if !d.LastSeen.IsZero() {
+				seen = d.LastSeen.Local().Format("2006-01-02 15:04:05")
+			}
+			fmt.Printf("  %-32s %-8s last seen: %s\n", d.Device, state, seen)
+		}
+		return
+	case "revoke":
+		if *user == "" {
+			if *device != "" {
+				log.Fatal("--device needs --user")
+			}
+			if err := store.Revoke(); err != nil {
+				log.Fatal(err)
+			}
+			fmt.Println("Legacy device tokens revoked. Use --user <u> [--device <d>] for per-device tokens.")
+			return
+		}
+		n, err := store.RevokeDevices(*user, *device)
+		if err != nil {
+			log.Fatal(err)
+		}
+		if n == 0 {
+			log.Fatalf("no matching device for user %q", *user)
+		}
+		fmt.Printf("Revoked %d device(s).\n", n)
 		return
 	}
 
 	authToken := os.Getenv("RELAY_AUTH_TOKEN") // MIRA `auth_token`
 	if authToken == "" {
-		log.Fatal("RELAY_AUTH_TOKEN is required")
+		log.Print("RELAY_AUTH_TOKEN is not set: legacy single-token mode is off, only per-device tokens work")
+	}
+	if err := store.ResetPresence(); err != nil {
+		log.Printf("reset presence: %v", err)
 	}
 
 	srv := relay.NewServer(relay.Config{
-		AuthToken:   authToken,
-		DeviceAuth:  store.Verify,
+		AuthToken:    authToken,
+		DeviceAuth:   store.Verify,
+		DeviceLookup: store.LookupDeviceToken,
+		MiraLookup:   store.LookupMiraToken,
+		KnownDevices: store.KnownDevices,
+		OnPresence: func(key string, online bool) {
+			if err := store.SetPresence(key, online); err != nil {
+				log.Printf("presence %s: %v", key, err)
+			}
+		},
 		PairHandler: store.PairHandler(),
 	})
+	go func() {
+		for range time.Tick(10 * time.Second) {
+			srv.Sweep()
+		}
+	}()
 	hs := &http.Server{
 		Addr:              *listen,
 		Handler:           srv.Handler(),

@@ -456,3 +456,47 @@ func TestSessionNotUsableByOtherDevice(t *testing.T) {
 		}
 	}
 }
+
+func TestSweepDropsRevokedDeviceAndPresenceUpdates(t *testing.T) {
+	p := NewPairStore(t.TempDir() + "/store.json")
+	addTestDevice(t, p, "alice", "laptop", "dev-a", "mira-a")
+	s := NewServer(Config{
+		DeviceLookup: p.LookupDeviceToken,
+		MiraLookup:   p.LookupMiraToken,
+		KnownDevices: p.KnownDevices,
+		OnPresence:   func(key string, on bool) { _ = p.SetPresence(key, on) },
+		Timeout:      5 * time.Second,
+	})
+	ts := httptest.NewServer(s.Handler())
+	t.Cleanup(ts.Close)
+
+	c := namedConnector(t, ts, "dev-a", "alice")
+	waitFor(t, func() bool { d, _ := p.Devices(); return len(d) == 1 && d[0].Online && !d[0].LastSeen.IsZero() })
+	s.Sweep() // device still known: hub stays
+	s.mu.Lock()
+	n := len(s.devHubs)
+	s.mu.Unlock()
+	if n != 1 {
+		t.Fatalf("hub dropped for a live device: %d", n)
+	}
+
+	// Revoke: the next sweep drops the hub and closes the Connector.
+	if _, err := p.RevokeDevices("alice", "laptop"); err != nil {
+		t.Fatal(err)
+	}
+	s.Sweep()
+	s.mu.Lock()
+	n = len(s.devHubs)
+	s.mu.Unlock()
+	if n != 0 {
+		t.Fatalf("hub kept for revoked device: %d", n)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if _, _, err := c.Read(ctx); err == nil {
+		t.Fatal("revoked connector still open")
+	}
+	if resp, _ := post(t, ts, "mira-a", "", callBody); resp.StatusCode != 401 {
+		t.Fatalf("revoked MIRA token status %d", resp.StatusCode)
+	}
+}

@@ -74,6 +74,12 @@ type Config struct {
 	// MiraLookup maps a per-device MIRA token to a device key. It is used for
 	// /mcp when AuthToken does not match. Optional.
 	MiraLookup func(token string) (key string, ok bool)
+	// KnownDevices lists the device keys that still exist in the store. Sweep
+	// uses it to drop hubs of revoked devices. Optional.
+	KnownDevices func() (map[string]bool, error)
+	// OnPresence is called when a device Connector attaches (online=true) or
+	// detaches (online=false). Optional.
+	OnPresence func(key string, online bool)
 	// PairHandler, if set, is served at /pair (see PairStore.PairHandler).
 	PairHandler http.Handler
 	// Timeout is the max wait for a response from the Connector. Default 120 s.
@@ -134,6 +140,37 @@ func (s *Server) hubFor(key string) *Hub {
 		s.devHubs[key] = h
 	}
 	return h
+}
+
+// Sweep drops the in-memory hubs and sessions of devices that are no longer in
+// the store (revoked). A Connector still attached for such a device is closed.
+// Call it on a timer.
+func (s *Server) Sweep() {
+	if s.cfg.KnownDevices == nil {
+		return
+	}
+	known, err := s.cfg.KnownDevices()
+	if err != nil {
+		return // keep the hubs; try again later
+	}
+	var gone []*Hub
+	s.mu.Lock()
+	for key, h := range s.devHubs {
+		if known[key] {
+			continue
+		}
+		delete(s.devHubs, key)
+		gone = append(gone, h)
+		for sid, owner := range s.sessions {
+			if owner == key {
+				delete(s.sessions, sid)
+			}
+		}
+	}
+	s.mu.Unlock()
+	for _, h := range gone {
+		h.Close()
+	}
 }
 
 func (s *Server) handleMCP(w http.ResponseWriter, r *http.Request) {
@@ -273,11 +310,12 @@ func writeRPCError(w http.ResponseWriter, status int, id json.RawMessage, code i
 func (s *Server) handleConnect(w http.ResponseWriter, r *http.Request) {
 	tok := bearer(r)
 	var hub *Hub
+	var devKey string
 	if tok != "" && s.cfg.DeviceAuth != nil && s.cfg.DeviceAuth(tok) {
 		hub = s.Hub
 	} else if tok != "" && s.cfg.DeviceLookup != nil {
 		if key, ok := s.cfg.DeviceLookup(tok); ok {
-			hub = s.hubFor(key)
+			hub, devKey = s.hubFor(key), key
 		}
 	}
 	if hub == nil {
@@ -291,9 +329,16 @@ func (s *Server) handleConnect(w http.ResponseWriter, r *http.Request) {
 	ws.SetReadLimit(maxBodyBytes)
 	c := &connection{ws: ws, done: make(chan struct{})}
 	hub.attach(c)
+	if devKey != "" && s.cfg.OnPresence != nil {
+		s.cfg.OnPresence(devKey, true)
+	}
 	log.Printf("relay: connector attached from %s", r.RemoteAddr)
 	hub.readLoop(r.Context(), c)
 	hub.detach(c)
+	if devKey != "" && s.cfg.OnPresence != nil {
+		// A newer Connector may have replaced this one: report the hub state.
+		s.cfg.OnPresence(devKey, hub.Connected())
+	}
 	_ = ws.CloseNow()
 	log.Printf("relay: connector detached")
 }
