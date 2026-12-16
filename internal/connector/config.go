@@ -185,13 +185,8 @@ func (c Config) MiraSetup() (string, bool) {
 	return "Name: " + name + "\nTransport: http\nURL: " + u + "\nAuth token: " + c.MiraToken + "\n", true
 }
 
-// Pair exchanges a pairing code for a device token at POST <relay>/pair.
-func Pair(ctx context.Context, relayURL, code string) (string, error) {
-	r, err := PairFull(ctx, relayURL, code)
-	return r.Token, err
-}
-
-// PairFull is like Pair but returns the whole answer (MIRA token, names).
+// PairFull exchanges a pairing code for a device token (and MIRA token, names)
+// at POST <relay>/pair.
 func PairFull(ctx context.Context, relayURL, code string) (PairResult, error) {
 	var out PairResult
 	pairURL, err := endpoint(relayURL, "/pair", false)

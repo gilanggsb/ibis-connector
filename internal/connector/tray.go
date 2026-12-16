@@ -1,12 +1,7 @@
 package connector
 
 import (
-	"bytes"
 	"context"
-	"encoding/binary"
-	"image"
-	"image/color"
-	"image/png"
 	"log"
 	"os"
 	"os/exec"
@@ -109,43 +104,46 @@ func (t *Tray) onReady() {
 	t.refresh()
 	t.startBridge()
 
-	go func() {
-		for {
-			select {
-			case <-pairItem.ClickedCh:
-				t.pairDialog()
-			case <-folderItem.ClickedCh:
-				t.folderDialog()
-			case <-miraItem.ClickedCh:
-				t.copyMiraSetup(false)
-			case <-loginItem.ClickedCh:
-				if auto == nil {
-					continue
-				}
-				want := !loginItem.Checked()
-				if err := auto.Set(want); err != nil {
-					log.Printf("tray: autostart: %v", err)
-					continue
-				}
-				if want {
-					loginItem.Check()
-				} else {
-					loginItem.Uncheck()
-				}
-			case <-connItem.ClickedCh:
-				want := !connItem.Checked()
-				if want {
-					connItem.Check()
-				} else {
-					connItem.Uncheck()
-				}
-				t.setPaused(!want)
-			case <-quitItem.ClickedCh:
-				systray.Quit()
-				return
+	go t.menuLoop(auto, pairItem, folderItem, miraItem, loginItem, connItem, quitItem)
+}
+
+// menuLoop handles menu clicks until the user quits.
+func (t *Tray) menuLoop(auto *Autostart, pairItem, folderItem, miraItem, loginItem, connItem, quitItem *systray.MenuItem) {
+	for {
+		select {
+		case <-pairItem.ClickedCh:
+			t.pairDialog()
+		case <-folderItem.ClickedCh:
+			t.folderDialog()
+		case <-miraItem.ClickedCh:
+			t.copyMiraSetup(false)
+		case <-loginItem.ClickedCh:
+			if auto == nil {
+				continue
 			}
+			want := !loginItem.Checked()
+			if err := auto.Set(want); err != nil {
+				log.Printf("tray: autostart: %v", err)
+				continue
+			}
+			toggle(loginItem, want)
+		case <-connItem.ClickedCh:
+			want := !connItem.Checked()
+			toggle(connItem, want)
+			t.setPaused(!want)
+		case <-quitItem.ClickedCh:
+			systray.Quit()
+			return
 		}
-	}()
+	}
+}
+
+func toggle(item *systray.MenuItem, on bool) {
+	if on {
+		item.Check()
+	} else {
+		item.Uncheck()
+	}
 }
 
 func (t *Tray) refresh() {
@@ -163,7 +161,7 @@ func (t *Tray) refresh() {
 	systray.SetTooltip("ibis Connector: " + text)
 }
 
-func (t *Tray) onStatus(gen int, state, _ string) {
+func (t *Tray) onStatus(gen int, state string) {
 	t.mu.Lock()
 	if gen != t.gen {
 		t.mu.Unlock()
@@ -199,7 +197,7 @@ func (t *Tray) startBridge() {
 		log.Printf("tray: %v", err)
 		return
 	}
-	b.OnStatus = func(state, detail string) { t.onStatus(gen, state, detail) }
+	b.OnStatus = func(state, _ string) { t.onStatus(gen, state) }
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	t.mu.Lock()
@@ -223,16 +221,23 @@ func (t *Tray) stopBridge() {
 	}
 }
 
-// setPaused saves the paused choice and stops or starts the bridge.
-func (t *Tray) setPaused(p bool) {
+// update applies fn to the config under the lock, saves it, and restarts the
+// bridge. A save error is logged and the bridge is not restarted.
+func (t *Tray) update(fn func(*Config)) {
 	t.mu.Lock()
-	t.Cfg.Paused = p
+	fn(&t.Cfg)
 	cfg := t.Cfg
 	t.mu.Unlock()
 	if err := cfg.Save(t.CfgPath); err != nil {
 		log.Printf("tray: save config: %v", err)
+		return
 	}
 	t.startBridge()
+}
+
+// setPaused saves the paused choice and stops or starts the bridge.
+func (t *Tray) setPaused(p bool) {
+	t.update(func(c *Config) { c.Paused = p })
 }
 
 func (t *Tray) pairDialog() {
@@ -256,16 +261,11 @@ func (t *Tray) pairDialog() {
 		_, _ = AskText("Pairing failed: " + err.Error() + "\nPress OK or Cancel to close.")
 		return
 	}
-	t.mu.Lock()
-	t.Cfg.RelayURL = relay
-	t.Cfg.Apply(res)
-	t.Cfg.Paused = false
-	cfg := t.Cfg
-	t.mu.Unlock()
-	if err := cfg.Save(t.CfgPath); err != nil {
-		log.Printf("tray: save config: %v", err)
-	}
-	t.startBridge()
+	t.update(func(c *Config) {
+		c.RelayURL = relay
+		c.Apply(res)
+		c.Paused = false
+	})
 	t.copyMiraSetup(true)
 }
 
@@ -295,40 +295,5 @@ func (t *Tray) folderDialog() {
 	if err != nil {
 		return
 	}
-	t.mu.Lock()
-	t.Cfg.AllowDir = dir
-	cfg := t.Cfg
-	t.mu.Unlock()
-	if err := cfg.Save(t.CfgPath); err != nil {
-		log.Printf("tray: save config: %v", err)
-	}
-	t.startBridge()
-}
-
-// iconBytes returns a small generated icon: a PNG, or an ICO wrapping the PNG
-// on Windows.
-func iconBytes() []byte {
-	const n = 32
-	img := image.NewRGBA(image.Rect(0, 0, n, n))
-	blue := color.RGBA{0x1f, 0x6f, 0xeb, 0xff}
-	for y := 0; y < n; y++ {
-		for x := 0; x < n; x++ {
-			dx, dy := float64(x)-15.5, float64(y)-15.5
-			if dx*dx+dy*dy <= 15*15 {
-				img.Set(x, y, blue)
-			}
-		}
-	}
-	var buf bytes.Buffer
-	_ = png.Encode(&buf, img)
-	if runtime.GOOS != "windows" {
-		return buf.Bytes()
-	}
-	var ico bytes.Buffer
-	_ = binary.Write(&ico, binary.LittleEndian, []uint16{0, 1, 1})
-	ico.Write([]byte{n, n, 0, 0})
-	_ = binary.Write(&ico, binary.LittleEndian, []uint16{1, 32})
-	_ = binary.Write(&ico, binary.LittleEndian, []uint32{uint32(buf.Len()), 22})
-	ico.Write(buf.Bytes())
-	return ico.Bytes()
+	t.update(func(c *Config) { c.AllowDir = dir })
 }

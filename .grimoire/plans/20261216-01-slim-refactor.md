@@ -43,7 +43,7 @@ _Run or resume: read `references/plan-execute.md`._
 - Edge cases: none: pure move
 - Verify: `go vet ./... && go test -race ./...` -> ok
 
-### [ ] T4. Connector cleanup
+### [x] T4. Connector cleanup
 - Waits on: T2
 - Files: internal/connector/{tray.go,icon.go (new),bridge.go,config.go}, cmd/connector/main.go
 - Interface: `func (t *tray) update(fn func(*Config)) ` wraps lock-save-log-restart; onReady menu loop extracted; bridge uses proto.RPCError/MaxMessage; drop unused `detail` param, config.Pair

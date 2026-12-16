@@ -14,8 +14,6 @@ import (
 	"github.com/local/mira-ibis-bridge/internal/proto"
 )
 
-const maxMessageBytes = 16 << 20
-
 // Status texts sent to the Relay in status envelopes.
 const (
 	StatusOK          = "ok"
@@ -109,7 +107,7 @@ func (b *Bridge) session(ctx context.Context) (connected bool, err error) {
 	if err != nil {
 		return false, err
 	}
-	ws.SetReadLimit(maxMessageBytes)
+	ws.SetReadLimit(proto.MaxMessage)
 	b.mu.Lock()
 	b.conn, b.ctx = ws, ctx
 	b.mu.Unlock()
@@ -209,11 +207,7 @@ func (b *Bridge) replyError(id json.RawMessage, msg string) {
 	if len(id) == 0 || string(id) == "null" {
 		return
 	}
-	out, _ := json.Marshal(map[string]any{
-		"jsonrpc": "2.0",
-		"id":      id,
-		"error":   map[string]any{"code": -32603, "message": "ibisOffice: " + msg},
-	})
+	out := proto.RPCError(id, -32603, "ibisOffice: "+msg)
 	b.send(proto.Envelope{Type: proto.TypeMCP, Payload: out})
 }
 

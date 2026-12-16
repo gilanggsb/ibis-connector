@@ -286,10 +286,11 @@ func TestPairAndConfig(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Pair(context.Background(), ts.URL, "000000x"); err == nil {
+	if _, err := PairFull(context.Background(), ts.URL, "000000x"); err == nil {
 		t.Fatal("wrong code must fail")
 	}
-	tok, err := Pair(context.Background(), ts.URL+"/", code)
+	res, err := PairFull(context.Background(), ts.URL+"/", code)
+	tok := res.Token
 	if err != nil || tok == "" {
 		t.Fatalf("pair: %q %v", tok, err)
 	}
