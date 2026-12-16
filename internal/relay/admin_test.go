@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -426,6 +427,73 @@ func TestAccessVerifierFetchesAndRotatesKeys(t *testing.T) {
 	clock = clock.Add(2 * time.Hour)
 	if _, err := v.Verify(signJWT(t, k1, "k1", "RS256", map[string]any{"exp": clock.Add(time.Hour).Unix()})); err != nil || fetches != before+1 {
 		t.Fatalf("ttl refetch: err=%v fetches=%d->%d", err, before, fetches)
+	}
+}
+
+func TestAccessVerifierBackoffAfterFailure(t *testing.T) {
+	k1 := genKey(t)
+	var mu sync.Mutex
+	fetches := 0
+	certs := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		fetches++
+		mu.Unlock()
+		http.Error(w, "down", http.StatusBadGateway)
+	}))
+	defer certs.Close()
+	clock := time.Now()
+	v := NewAccessVerifier(testTeam, testAud)
+	v.CertsURL = certs.URL
+	v.now = func() time.Time { return clock }
+
+	for i := 0; i < 5; i++ {
+		if _, err := v.Verify(signJWT(t, k1, "k1", "RS256", nil)); err == nil {
+			t.Fatal("expected failure while certs endpoint is down")
+		}
+	}
+	if fetches != 1 {
+		t.Fatalf("fetches during backoff = %d, want 1", fetches)
+	}
+	clock = clock.Add(31 * time.Second)
+	_, _ = v.Verify(signJWT(t, k1, "k1", "RS256", nil))
+	if fetches != 2 {
+		t.Fatalf("fetches after backoff = %d, want 2", fetches)
+	}
+}
+
+func TestAccessVerifierUnknownKidRefreshLimit(t *testing.T) {
+	k1, k2 := genKey(t), genKey(t)
+	var mu sync.Mutex
+	fetches := 0
+	certs := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		fetches++
+		mu.Unlock()
+		_ = json.NewEncoder(w).Encode(map[string]any{"keys": []map[string]string{{
+			"kid": "k1", "kty": "RSA", "n": b64(k1.N.Bytes()), "e": b64(big.NewInt(int64(k1.E)).Bytes()),
+		}}})
+	}))
+	defer certs.Close()
+	clock := time.Now()
+	v := NewAccessVerifier(testTeam, testAud)
+	v.CertsURL = certs.URL
+	v.now = func() time.Time { return clock }
+	if _, err := v.Verify(signJWT(t, k1, "k1", "RS256", nil)); err != nil {
+		t.Fatal(err)
+	}
+	clock = clock.Add(59 * time.Second)
+	for i := 0; i < 5; i++ {
+		if _, err := v.Verify(signJWT(t, k2, "zz", "RS256", nil)); err == nil {
+			t.Fatal("unknown kid accepted")
+		}
+	}
+	if fetches != 1 {
+		t.Fatalf("fetches within 60s = %d, want 1", fetches)
+	}
+	clock = clock.Add(2 * time.Second)
+	_, _ = v.Verify(signJWT(t, k2, "zz", "RS256", nil))
+	if fetches != 2 {
+		t.Fatalf("fetches after 60s = %d, want 2", fetches)
 	}
 }
 

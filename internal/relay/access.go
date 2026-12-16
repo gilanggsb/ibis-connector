@@ -27,14 +27,17 @@ type AccessVerifier struct {
 	CertsURL string
 	Client   *http.Client
 
-	now    func() time.Time
-	leeway time.Duration
-	ttl    time.Duration // max age of the key cache
-	minGap time.Duration // min time between refreshes
+	now     func() time.Time
+	leeway  time.Duration
+	ttl     time.Duration // max age of the key cache
+	minGap  time.Duration // min time between refreshes for an unknown kid
+	failGap time.Duration // no new fetch for this long after a failed fetch
 
-	mu      sync.Mutex
-	keys    map[string]*rsa.PublicKey
-	fetched time.Time
+	mu        sync.Mutex
+	keys      map[string]*rsa.PublicKey
+	fetched   time.Time
+	nextFetch time.Time
+	inflight  chan struct{}
 }
 
 // NewAccessVerifier returns a verifier for a team domain (host name only, or
@@ -44,9 +47,9 @@ func NewAccessVerifier(team, aud string) *AccessVerifier {
 	return &AccessVerifier{
 		Team: team, Aud: aud,
 		CertsURL: "https://" + team + "/cdn-cgi/access/certs",
-		Client:   &http.Client{Timeout: 10 * time.Second},
+		Client:   &http.Client{Timeout: 5 * time.Second},
 		now:      time.Now, leeway: 30 * time.Second,
-		ttl: time.Hour, minGap: 30 * time.Second,
+		ttl: time.Hour, minGap: time.Minute, failGap: 30 * time.Second,
 	}
 }
 
@@ -65,20 +68,21 @@ type jwk struct {
 	E   string `json:"e"`
 }
 
-func (v *AccessVerifier) refresh() error {
+// fetch downloads the keys. It must be called without v.mu held.
+func (v *AccessVerifier) fetch() (map[string]*rsa.PublicKey, error) {
 	resp, err := v.Client.Get(v.CertsURL)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("certs endpoint status %d", resp.StatusCode)
+		return nil, fmt.Errorf("certs endpoint status %d", resp.StatusCode)
 	}
 	var doc struct {
 		Keys []jwk `json:"keys"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&doc); err != nil {
-		return err
+		return nil, err
 	}
 	keys := make(map[string]*rsa.PublicKey)
 	for _, k := range doc.Keys {
@@ -97,30 +101,54 @@ func (v *AccessVerifier) refresh() error {
 		keys[k.Kid] = &rsa.PublicKey{N: new(big.Int).SetBytes(nb), E: e}
 	}
 	if len(keys) == 0 {
-		return errors.New("no usable keys in certs response")
+		return nil, errors.New("no usable keys in certs response")
 	}
-	v.keys, v.fetched = keys, v.now()
-	return nil
+	return keys, nil
 }
 
+// key returns the key for kid. The lock is not held during the network fetch.
+// One fetch runs at a time; other callers wait for it. After a failed fetch no
+// new fetch starts for failGap. An unknown kid refreshes at most once per minGap.
 func (v *AccessVerifier) key(kid string) (*rsa.PublicKey, error) {
 	v.mu.Lock()
-	defer v.mu.Unlock()
-	age := v.now().Sub(v.fetched)
-	if v.keys == nil || age > v.ttl {
-		if err := v.refresh(); err != nil && v.keys == nil {
-			return nil, err
-		}
-	}
-	if k, ok := v.keys[kid]; ok {
-		return k, nil
-	}
-	// Unknown kid: keys may have rotated. Refresh at most once per minGap.
-	if v.now().Sub(v.fetched) >= v.minGap {
-		_ = v.refresh()
-		if k, ok := v.keys[kid]; ok {
+	for tries := 0; ; tries++ {
+		now := v.now()
+		stale := v.keys == nil || now.Sub(v.fetched) > v.ttl
+		if k, ok := v.keys[kid]; ok && !stale {
+			v.mu.Unlock()
 			return k, nil
 		}
+		want := stale || now.Sub(v.fetched) >= v.minGap
+		if v.inflight != nil && want {
+			ch := v.inflight
+			v.mu.Unlock()
+			<-ch
+			v.mu.Lock()
+			if tries >= 1 {
+				break
+			}
+			continue
+		}
+		if !want || now.Before(v.nextFetch) {
+			break
+		}
+		ch := make(chan struct{})
+		v.inflight = ch
+		v.mu.Unlock()
+		keys, err := v.fetch()
+		v.mu.Lock()
+		v.inflight = nil
+		if err != nil {
+			v.nextFetch = v.now().Add(v.failGap)
+		} else {
+			v.keys, v.fetched = keys, v.now()
+		}
+		close(ch)
+		break
+	}
+	defer v.mu.Unlock()
+	if k, ok := v.keys[kid]; ok {
+		return k, nil
 	}
 	return nil, errors.New("unknown signing key")
 }
