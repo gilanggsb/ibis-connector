@@ -2,7 +2,7 @@
 
 Dengan aplikasi kecil ini (namanya Connector), MIRA bisa bekerja di jendela ibisOffice yang terbuka di laptop Anda. Anda bisa melihat perubahannya langsung. Anda tidak perlu mengatur jaringan apa pun.
 
-Cukup 3 langkah.
+Cukup 4 langkah.
 
 ## Langkah 1. Pasang dan buka Connector
 
@@ -29,7 +29,30 @@ Anda hanya perlu melakukan ini satu kali.
 
 MIRA hanya bisa membuka file di folder ini. Folder lain tidak bisa disentuh.
 
+## Langkah 4. Pasang di MIRA
+
+Connector sudah menyiapkan data untuk MIRA. Anda tinggal menempelkannya.
+
+1. Klik ikon Connector, lalu pilih **Copy MIRA setup**. (Setelah Langkah 2, ini juga sudah otomatis tersalin.)
+2. Buka **MIRA**, lalu masuk ke **MCP Servers**.
+3. Klik **Add server**.
+4. Isi dan tempel tiap baris dari hasil salinan tadi:
+   - **Name**: contoh `ibis_laptop`
+   - **Transport**: `http`
+   - **URL**: alamat yang tersalin
+   - **Auth token**: token yang tersalin
+5. Simpan.
+
+Token ini rahasia dan khusus untuk laptop ini. Jangan kirim ke orang lain.
+
 Selesai. Sekarang minta MIRA bekerja di ibisOffice.
+
+Tips:
+
+- Biarkan **ibisOffice tetap terbuka** selama MIRA bekerja.
+- Biarkan Connector tetap berjalan.
+- Punya lebih dari satu laptop atau komputer? Pasang Connector di tiap perangkat, minta kode baru ke admin untuk masing-masing, lalu tambahkan **satu server di MIRA untuk tiap perangkat** (contoh `ibis_laptop` dan `ibis_kantor`). Tiap server hanya mengatur perangkatnya sendiri.
+- Ingin berhenti sebentar? Klik ikon Connector, lalu matikan pilihan **Connected**. Nyalakan lagi kalau mau lanjut.
 
 ## Arti status di ikon
 
@@ -37,6 +60,7 @@ Selesai. Sekarang minta MIRA bekerja di ibisOffice.
 - **ibisOffice not open**: ibisOffice belum dibuka. Buka aplikasinya.
 - **Offline**: Connector tidak bisa menghubungi server. Cek internet Anda.
 - **Not paired**: Connector belum dipasangkan. Lakukan Langkah 2.
+- **Connected** dimatikan oleh Anda: Connector sedang dijeda. Nyalakan lagi di menu ikon.
 
 ## Mulai otomatis
 
@@ -47,4 +71,6 @@ Di menu ikon ada pilihan **Start at login** untuk menjalankan Connector saat And
 - Kode ditolak: kodenya sudah lewat 10 menit, sudah dipakai, atau salah ketik. Minta kode baru ke admin.
 - MIRA bilang laptop offline: pastikan Connector berjalan dan statusnya Connected.
 - Tidak ada yang berubah di ibisOffice: pastikan ibisOffice terbuka.
+- MIRA bilang tidak diizinkan (401): token di MIRA salah atau sudah dicabut. Klik **Copy MIRA setup** lagi lalu tempel ulang. Jika masih gagal, minta kode baru ke admin.
+- Mac: ikon tidak terlihat di baris menu? Di MacBook dengan notch, ikon bisa tertutup jika baris menu penuh. Tutup beberapa aplikasi baris menu, atau buka **System Settings > Menu Bar** dan izinkan ibis-connector.
 - Untuk berhenti, pilih **Quit** di menu ikon.

@@ -71,15 +71,21 @@ Relay flags:
 | Flag | Default | Meaning |
 |------|---------|---------|
 | `--listen` | `127.0.0.1:8787` | Listen address. Keep it on `127.0.0.1`. |
-| `--store` | `relay-tokens.json` | File with the hashed device tokens. |
+| `--store` | `relay-tokens.json` | File with the hashed device and MIRA tokens. |
+| `--audit` | `relay-audit.jsonl` | Admin UI audit log (JSONL, append-only). |
 
-Environment variable:
+Subcommands: `relay pair`, `relay users`, `relay revoke`, `relay healthcheck` (see section 5). Pass the same `--store` to them as to the service.
+
+Environment variables:
 
 | Variable | Meaning |
 |----------|---------|
-| `RELAY_AUTH_TOKEN` | Required. The bearer token MIRA sends. It must equal `auth_token` in the MIRA config. |
+| `RELAY_AUTH_TOKEN` | Optional. Legacy single token (see "Legacy mode" in section 5). At least 32 characters. If empty, legacy mode is off and only per-device MIRA tokens work. |
+| `RELAY_ACCESS_TEAM_DOMAIN` | Cloudflare Access team domain, for example `myteam.cloudflareaccess.com`. Turns on the admin UI (section 6). |
+| `RELAY_ACCESS_AUD` | AUD tag of the Access application. Needed with the line above. |
+| `RELAY_ADMIN_EMAILS` | Optional. Comma-separated emails allowed in the admin UI. |
 
-Make a long random token:
+Make a long random token (only for legacy mode):
 
 ```
 openssl rand -hex 32
@@ -95,8 +101,11 @@ Description=MIRA ibisOffice Relay
 After=network.target
 
 [Service]
-Environment=RELAY_AUTH_TOKEN=PUT_THE_RANDOM_TOKEN_HERE
-ExecStart=/usr/local/bin/relay --listen 127.0.0.1:8787 --store /var/lib/ibis-relay/relay-tokens.json
+# Optional: RELAY_AUTH_TOKEN (legacy mode), RELAY_ACCESS_TEAM_DOMAIN, RELAY_ACCESS_AUD, RELAY_ADMIN_EMAILS
+Environment=RELAY_ACCESS_TEAM_DOMAIN=myteam.cloudflareaccess.com
+Environment=RELAY_ACCESS_AUD=PUT_THE_AUD_TAG_HERE
+Environment=RELAY_ADMIN_EMAILS=admin@example.com
+ExecStart=/usr/local/bin/relay --listen 127.0.0.1:8787 --store /var/lib/ibis-relay/relay-tokens.json --audit /var/lib/ibis-relay/relay-audit.jsonl
 Restart=always
 User=ibisrelay
 StateDirectory=ibis-relay
@@ -113,7 +122,33 @@ systemctl daemon-reload
 systemctl enable --now ibis-relay
 ```
 
-Keep the unit file readable only by root (`chmod 600`), because it holds the token.
+Keep the unit file readable only by root (`chmod 600`), in case it holds `RELAY_AUTH_TOKEN`.
+
+### Docker (alternative to systemd)
+
+Use this on a VPS that has Docker and the Compose plugin. It replaces the binary copy and the unit file above.
+
+```
+cp deploy/relay.env.example deploy/relay.env   # edit it (see below)
+docker compose up -d --build
+docker compose exec relay /relay pair --user alice --device laptop
+docker compose exec relay /relay users
+docker compose exec relay /relay revoke --user alice --device laptop
+```
+
+In `deploy/relay.env` set:
+
+- `RELAY_AUTH_TOKEN`: 32+ characters for legacy mode, or leave it empty to turn legacy mode off.
+- `RELAY_ACCESS_TEAM_DOMAIN`, `RELAY_ACCESS_AUD`, `RELAY_ADMIN_EMAILS`: for the admin UI (section 6). Leave them empty to keep the UI off.
+
+Facts about the container:
+
+- The image is a multi-stage build on distroless static. It runs as non-root (`65532`).
+- The token store (`relay-tokens.json`) and audit log (`relay-audit.jsonl`) live in the `relay-data` volume, mounted at `/data`. Back up this volume.
+- The healthcheck runs `/relay healthcheck --listen 127.0.0.1:8787`. It exits 0 when the server answers. Check it with `docker compose ps`.
+- Compose publishes the port as `127.0.0.1:8787:8787` only. Put a tunnel or TLS proxy (section 3) in front.
+- Never commit `deploy/relay.env`. It is in `.gitignore`. Keep it only on the VPS.
+- Update: `git pull && docker compose up -d --build`. The volume keeps your data.
 
 ## 3. TLS (public address)
 
@@ -148,7 +183,19 @@ cloudflared service install
 systemctl enable --now cloudflared
 ```
 
+If the hostname already has a stale CNAME (for example from an old tunnel), `route dns` fails. Replace it with:
+
+```
+cloudflared tunnel route dns --overwrite-dns ibis-relay relay.example.com
+```
+
 Check: `curl -i https://relay.example.com/mcp` should return `401` (no token) from the Relay. Cloudflare proxies WebSocket upgrades with no extra setting.
+
+**Existing dashboard-managed tunnel.** If you already run a tunnel that you manage in the Cloudflare dashboard (Zero Trust → Networks → Tunnels), do not create a new one. Add a route to it:
+
+1. Open the tunnel, then **Published application routes** (older name: Public Hostname) → **Add**.
+2. Hostname: `relay.example.com`. Service type `HTTP`, URL `localhost:8787` (that is `http://localhost:8787`). The connector must run on the same host as the Relay. With Docker on the same host this still works, because the port is published on `127.0.0.1`.
+3. Save. Cloudflare creates the DNS record. If it says a record already exists, delete the old record in DNS, or use the `--overwrite-dns` command above.
 
 Keepalive: Cloudflare closes a WebSocket that is idle for about 100 seconds. The Connector sends a WebSocket ping every 30 seconds (10 second timeout), so the link stays open. If a ping fails, the Connector closes the socket and reconnects by itself. The Relay answers pings on its own. You do not set anything.
 
@@ -182,52 +229,84 @@ Endpoints of the Relay:
 
 | Path | Who uses it | Auth |
 |------|-------------|------|
-| `POST /mcp` | MIRA | `Authorization: Bearer <RELAY_AUTH_TOKEN>` |
+| `POST /mcp` | MIRA | `Authorization: Bearer <MIRA token of one device>` (or the legacy `RELAY_AUTH_TOKEN`) |
 | `GET /mcp` | MIRA | Returns 405 on purpose (no standalone SSE stream). |
 | `DELETE /mcp` | MIRA | Ends a session, returns 204. |
 | `GET /connect` (WebSocket) | Connector | `Authorization: Bearer <device token>` |
 | `POST /pair` | Connector, once | The 6-digit code in the body. |
+| `/admin/` | Admin browser | Cloudflare Access JWT. Off unless configured (section 6). |
 
 MIRA does not need to use the public address. It can call `http://127.0.0.1:8787/mcp` directly on the VPS.
 
-## 4. MIRA config
+## 4. How MIRA connects (one token per device)
 
-Add the Relay to `mcp.servers` in the MIRA config:
+Each paired device gets its own **MIRA token**. The Relay uses the token to find the device, so one Relay serves many users and many laptops.
 
-```json
-{
-  "mcp": {
-    "servers": [
-      {
-        "name": "ibisoffice",
-        "transport": "http",
-        "url": "http://127.0.0.1:8787/mcp",
-        "auth_token": "PUT_THE_RANDOM_TOKEN_HERE",
-        "enabled": true
-      }
-    ]
-  }
-}
+- A user can have several devices (for example `laptop` and `office`). Each device has its own token.
+- Each MIRA user adds the server in **their own MIRA account**. MIRA keeps MCP server rows per user, so one user never sees another user's row.
+- Suggested server name: `ibis_<device>` (for example `ibis_laptop`).
+- The user gets the exact fields from the Connector tray: **Copy MIRA setup** (see `docs/user.md`). You do not send the token by hand.
+
+The fields look like this:
+
+```
+Name: ibis_laptop
+Transport: http
+URL: https://relay.example.com/mcp
+Auth token: <MIRA token>
 ```
 
-`auth_token` must be the same value as `RELAY_AUTH_TOKEN`. Restart MIRA after the change.
+If MIRA runs on the same VPS, the user can use `http://127.0.0.1:8787/mcp` as the URL instead. The token stays the same.
 
 Behavior to know:
 
 - The Relay answers each request with one JSON body. It assigns `Mcp-Session-Id` on `initialize`.
 - Timeout is 120 seconds per request.
-- If the laptop is off or the Connector is not running, MIRA gets a JSON-RPC error: "Laptop is offline / ibisOffice connector not connected".
-- The MVP supports one Connector. A new Connector replaces the old one.
+- If that device's laptop is off or its Connector is not running, MIRA gets a JSON-RPC error: "Laptop is offline / ibisOffice connector not connected".
+- One Connector per device. A new Connector for the same device (after re-pairing) replaces the old one at once.
 
-## 5. Pair a user
+## 5. Manage users and devices (CLI)
 
-Run on the VPS (use the same `--store` as the service):
+Names (user and device) must match `^[a-z0-9][a-z0-9_-]{0,31}$`. Run these on the VPS, with the same `--store` as the service (in Docker, use `docker compose exec relay /relay ...` and no `--store`).
+
+**Add a user / device and pair:**
 
 ```
-relay pair --store /var/lib/ibis-relay/relay-tokens.json
+relay pair --user alice --device laptop --store /var/lib/ibis-relay/relay-tokens.json
 ```
 
-It prints `Pairing code: 123456 (valid for 10m0s, single use)`. Send the code and the Relay address (for example `https://relay.example.com`) to the user. The user enters it once in the Connector (see `docs/user.md`). More than 5 wrong tries in a minute are blocked.
+It prints `Pairing code: 123456 (valid for 10m0s, single use)`. A user is created by their first `pair`. Both `--user` and `--device` are required. For a second device of the same user, run `pair` again with another `--device`. Send the code and the Relay address (for example `https://relay.example.com`) to the user. The user enters it once in the Connector (see `docs/user.md`). More than 5 wrong tries in a minute are blocked. Pairing the same user and device again replaces the old device token and MIRA token, and disconnects the old Connector at once.
+
+**List:**
+
+```
+relay users --store /var/lib/ibis-relay/relay-tokens.json
+```
+
+It shows each user with their devices, `online` or `offline`, and the last seen time.
+
+**Revoke:**
+
+```
+relay revoke --user alice --device laptop --store /var/lib/ibis-relay/relay-tokens.json   # one device
+relay revoke --user alice --store /var/lib/ibis-relay/relay-tokens.json                   # all devices of alice
+```
+
+A revoke from the CLI takes effect within about 1 second: the Relay checks the store every second and drops the Connector and the MIRA token. The user must pair again.
+
+Warning: bare `relay revoke` (no `--user`) only clears the legacy device tokens. It does not touch per-device tokens. Use `--user` (and `--device`) for those.
+
+### Legacy mode (single token)
+
+Older setups use one shared token: `RELAY_AUTH_TOKEN` on the Relay and the same value as `auth_token` in MIRA, with codes made by `relay pair` (no `--user`). This still works while `RELAY_AUTH_TOKEN` is set, but it supports only one Connector, and every MIRA user would share it.
+
+To move off it:
+
+1. For each person and device, run `relay pair --user <u> --device <d>` and have them pair again and paste **Copy MIRA setup** into MIRA.
+2. When all users work, clear `RELAY_AUTH_TOKEN` (leave it empty in `relay.env`, or remove the line in the unit file) and restart the Relay. The log says: `legacy single-token mode is off`.
+3. Remove the old `ibisoffice` row from MIRA. Run bare `relay revoke` to clear old legacy device tokens.
+
+### Connector pairing
 
 The Connector must know the Relay address. If `relay_url` is not in the config, the tray's "Pair with code..." dialog first asks the user to type the Relay URL, so give the user the address. To skip that prompt, set it once before the user starts the tray (this saves `relay_url` in the config), or put `relay_url` in the config file yourself:
 
@@ -241,15 +320,40 @@ Pairing from a terminal also works:
 connector --relay https://relay.example.com --pair 123456
 ```
 
-### Revoke access
+## 6. Admin UI (/admin)
+
+The admin UI does the same jobs as the CLI in a browser: list users and devices (online, last seen), create a pairing code, revoke a device or user, and read the audit log. It is **off** unless you set `RELAY_ACCESS_TEAM_DOMAIN` and `RELAY_ACCESS_AUD`. While it is off, `/admin` returns 404.
+
+Setup in Cloudflare Zero Trust:
+
+1. Make sure the Relay hostname goes through Cloudflare (section 3).
+2. Go to Access → Applications → **Add an application** → **Self-hosted**.
+3. Application domain: your hostname (for example `relay.example.com`) and path `/admin`. Do not protect the whole hostname: MIRA and the Connector must reach `/mcp`, `/connect` and `/pair` without Access.
+4. Add a policy with action **Allow**, and include only the admin emails. Add no other rule.
+5. Save, then open the application and copy the **Application Audience (AUD) tag**.
+6. Set the variables on the Relay and restart it:
 
 ```
-relay revoke --store /var/lib/ibis-relay/relay-tokens.json
+RELAY_ACCESS_TEAM_DOMAIN=myteam.cloudflareaccess.com   # your team domain
+RELAY_ACCESS_AUD=<the AUD tag>
+RELAY_ADMIN_EMAILS=admin@example.com,second@example.com
 ```
 
-This removes all device tokens. The user must pair again.
+`RELAY_ADMIN_EMAILS` is a second check inside the Relay: an email that is not in the list is refused even if Access lets it in. Set it. The Relay log says `admin UI on at /admin/`.
 
-## 6. What the Connector does on the laptop
+Open `https://relay.example.com/admin/` and sign in with Access.
+
+Security notes:
+
+- Every `/admin` request must carry a valid `Cf-Access-Jwt-Assertion` header. The Relay checks the RS256 signature with the keys from `https://<team domain>/cdn-cgi/access/certs`, and checks `aud`, `iss`, `exp` and `nbf`. A missing or bad JWT gets 403. The Relay port must stay on `127.0.0.1` behind the tunnel, so nobody can skip Access.
+- Changes (create code, revoke) are POST only. They need the header `X-Requested-With: ibis-admin` and an `Origin` equal to the Relay host (CSRF protection). The body is JSON with a size limit, and names are checked on the server.
+- Strict CSP (`default-src 'self'` and more), `frame-ancestors 'none'`, `nosniff`, no referrer, and `no-store` on the API. The page uses no inline script and no third-party code.
+- The API is rate limited (60 requests per minute per admin).
+- Pairing codes are shown once, in the browser. Copy them then.
+- Audit log: each pair and revoke is a JSON line with who (the Access email), what and when. Path: the `--audit` flag (default `relay-audit.jsonl` next to where the Relay runs; `/data/relay-audit.jsonl` in Docker). The file is append-only, mode 0600. The UI shows the latest 200 lines.
+- Revoke from the UI also disconnects the Connector at once.
+
+## 7. What the Connector does on the laptop
 
 The Connector starts ibisOffice as a child process:
 
@@ -276,17 +380,24 @@ Config file (mode 0600):
 {
   "relay_url": "https://relay.example.com",
   "device_token": "...",
+  "mira_token": "...",
+  "user": "alice",
+  "device": "laptop",
   "allow_dir": "C:\\Users\\me\\Documents\\ibis",
   "ibis_path": ""
 }
 ```
 
-If `ibis_path` is empty, the Connector looks in `PATH` and in the usual install folders.
+`mira_token`, `user` and `device` are set by pairing (the tray's **Copy MIRA setup** reads them). The tray also has a **Connected** switch: it pauses the link (saved as `paused`). If `ibis_path` is empty, the Connector looks in `PATH` and in the usual install folders.
 
 ## Troubleshooting
 
-- MIRA gets 401: `auth_token` differs from `RELAY_AUTH_TOKEN`.
-- MIRA says "Laptop is offline": the Connector is not running or not paired. Check the tray.
+- MIRA gets 401: the `Auth token` in MIRA is not the MIRA token of a paired device (or it was revoked). Have the user paste **Copy MIRA setup** again. In legacy mode, `auth_token` must equal `RELAY_AUTH_TOKEN`.
+- MIRA says "Laptop is offline": that device's Connector is not running or not paired. Check `relay users` and the tray.
 - `Pairing failed`: the code expired (10 minutes), was used already, or was wrong. Run `relay pair` again.
-- Relay logs: `journalctl -u ibis-relay -f`. You see `connector attached` and `connector detached`.
+- `/admin` returns 404: the admin UI is off. Set `RELAY_ACCESS_TEAM_DOMAIN` and `RELAY_ACCESS_AUD`, then restart. 403: Access JWT missing or invalid, wrong AUD, or the email is not in `RELAY_ADMIN_EMAILS`. Check that the Access application covers path `/admin` of the right hostname.
+- Cloudflare error 1033: the DNS record points to a tunnel that has no running connector. Start `cloudflared` (or the tunnel's connector) on the VPS. If the CNAME points to an old tunnel, run `cloudflared tunnel route dns --overwrite-dns <tunnel> <hostname>`.
+- Mac: the Connector's menu bar icon is not visible. On a MacBook with a notch, the menu bar can hide icons when it is full. Quit other menu bar apps, or open System Settings → Menu Bar and allow the app (also check "Allow in the Menu Bar" there). The icon text is `ibis`.
+- Docker: `docker compose ps` should show `healthy`. If not, run `docker compose logs relay`.
+- Relay logs: `journalctl -u ibis-relay -f` (Docker: `docker compose logs -f relay`). You see `connector attached` and `connector detached`.
 - Run `test/e2e.sh` for a local test with a fake MCP server. `test/CHECKLIST.md` is the manual test with real MIRA and ibisOffice.
