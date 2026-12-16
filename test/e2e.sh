@@ -38,7 +38,7 @@ go build -o "$TMP/bin/fakemcp" ./test/fakemcp || die "build fakemcp"
 
 PORT="$(free_port)" || die "no free port"
 BASE="http://127.0.0.1:$PORT"
-TOKEN="mira-test-token-$RANDOM$RANDOM"
+TOKEN="mira-test-token-$(openssl rand -hex 16)"
 STORE="$TMP/tokens.json"
 CFG="$TMP/connector.json"
 
