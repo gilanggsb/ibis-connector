@@ -162,8 +162,7 @@ type PairResult struct {
 	Device    string `json:"device,omitempty"`
 }
 
-// Apply stores the pairing result in c. A legacy code has no MIRA token, so
-// the old MIRA fields are cleared.
+// Apply stores the pairing result in c.
 func (c *Config) Apply(r PairResult) {
 	c.DeviceToken = r.Token
 	c.MiraToken, c.User, c.Device = r.MiraToken, r.User, r.Device
@@ -215,7 +214,7 @@ func PairFull(ctx context.Context, relayURL, code string) (PairResult, error) {
 	if resp.StatusCode != http.StatusOK {
 		return out, fmt.Errorf("pairing failed: %s: %s", resp.Status, strings.TrimSpace(string(data)))
 	}
-	if err := json.Unmarshal(data, &out); err != nil || out.Token == "" {
+	if err := json.Unmarshal(data, &out); err != nil || out.Token == "" || out.MiraToken == "" {
 		return PairResult{}, errors.New("pairing failed: bad response from relay")
 	}
 	return out, nil

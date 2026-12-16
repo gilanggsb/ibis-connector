@@ -1,7 +1,6 @@
 package main
 
 import (
-	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -26,20 +25,6 @@ func healthcheck(listen string) error {
 	resp.Body.Close()
 	if resp.StatusCode >= 500 {
 		return fmt.Errorf("status %d", resp.StatusCode)
-	}
-	return nil
-}
-
-// checkAuthToken rejects weak legacy tokens. Empty is allowed (legacy mode off).
-func checkAuthToken(tok string) error {
-	if tok == "" {
-		return nil
-	}
-	if tok == "CHANGE_ME" {
-		return errors.New("RELAY_AUTH_TOKEN is still the CHANGE_ME placeholder")
-	}
-	if len(tok) < 32 {
-		return fmt.Errorf("RELAY_AUTH_TOKEN is too short (%d chars, need at least 32)", len(tok))
 	}
 	return nil
 }

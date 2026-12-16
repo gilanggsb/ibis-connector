@@ -22,4 +22,4 @@ make test    # go vet + go test
 
 - [docs/admin.md](docs/admin.md): VPS setup (Docker or systemd), Cloudflare Tunnel (or Caddy/nginx), users and devices, admin UI, troubleshooting.
 - [docs/user.md](docs/user.md): 4 steps for users (in Indonesian).
-- [test/CHECKLIST.md](test/CHECKLIST.md): manual end-to-end checklist. `test/e2e.sh` runs the automated test.
+- [test/CHECKLIST.md](test/CHECKLIST.md): manual end-to-end checklist. `test/e2e_multi.sh` runs the automated test.

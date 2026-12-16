@@ -1,5 +1,5 @@
 // Command fakemcp is a tiny fake MCP stdio server (newline-delimited
-// JSON-RPC) used by test/e2e.sh in place of ibisOffice. It ignores its args.
+// JSON-RPC) used by test/e2e_multi.sh in place of ibisOffice. It ignores its args.
 // Set FAKEMCP_NAME to make it identify itself (default "fakemcp").
 package main
 

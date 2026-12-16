@@ -45,8 +45,8 @@ PORT="$(free_port)" || die "no free port"
 BASE="http://127.0.0.1:$PORT"
 STORE="$TMP/tokens.json"
 
-# No RELAY_AUTH_TOKEN: only per-device MIRA tokens work.
-env -u RELAY_AUTH_TOKEN "$TMP/bin/relay" --listen "127.0.0.1:$PORT" --store "$STORE" >"$TMP/relay.log" 2>&1 &
+# Only per-device MIRA tokens work.
+"$TMP/bin/relay" --listen "127.0.0.1:$PORT" --store "$STORE" >"$TMP/relay.log" 2>&1 &
 PIDS+=($!)
 for i in $(seq 1 50); do
   curl -s -o /dev/null "$BASE/mcp" && break

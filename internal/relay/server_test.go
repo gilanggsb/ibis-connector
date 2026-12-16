@@ -18,14 +18,17 @@ import (
 const (
 	miraTok   = "mira-secret"
 	deviceTok = "device-secret"
+	testKey   = "alice/laptop"
 )
 
 func newTestServer(t *testing.T, timeout time.Duration) (*Server, *httptest.Server) {
 	t.Helper()
+	p := NewPairStore(t.TempDir() + "/store.json")
+	addTestDevice(t, p, "alice", "laptop", deviceTok, miraTok)
 	s := NewServer(Config{
-		AuthToken:  miraTok,
-		DeviceAuth: func(tok string) bool { return tok == deviceTok },
-		Timeout:    timeout,
+		DeviceLookup: p.LookupDeviceToken,
+		MiraLookup:   p.LookupMiraToken,
+		Timeout:      timeout,
 	})
 	ts := httptest.NewServer(s.Handler())
 	t.Cleanup(ts.Close)
@@ -104,7 +107,7 @@ func post(t *testing.T, ts *httptest.Server, tok, session, body string) (*http.R
 func TestRequestResponseAndSession(t *testing.T) {
 	s, ts := newTestServer(t, 5*time.Second)
 	fakeConnector(t, ts, false)
-	waitFor(t, s.Hub.Connected)
+	waitFor(t, s.hubFor(testKey).Connected)
 
 	resp, body := post(t, ts, miraTok, "", `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`)
 	if resp.StatusCode != 200 {
@@ -138,7 +141,7 @@ func TestRequestResponseAndSession(t *testing.T) {
 func TestNotificationGets202(t *testing.T) {
 	s, ts := newTestServer(t, 5*time.Second)
 	fakeConnector(t, ts, false)
-	waitFor(t, s.Hub.Connected)
+	waitFor(t, s.hubFor(testKey).Connected)
 	resp, body := post(t, ts, miraTok, "", `{"jsonrpc":"2.0","method":"notifications/initialized"}`)
 	if resp.StatusCode != 202 || body != "" {
 		t.Fatalf("status %d body %q", resp.StatusCode, body)
@@ -169,7 +172,7 @@ func TestOfflineReturnsJSONRPCError(t *testing.T) {
 func TestTimeout(t *testing.T) {
 	s, ts := newTestServer(t, 150*time.Millisecond)
 	fakeConnector(t, ts, true)
-	waitFor(t, s.Hub.Connected)
+	waitFor(t, s.hubFor(testKey).Connected)
 	start := time.Now()
 	resp, body := post(t, ts, miraTok, "", `{"jsonrpc":"2.0","id":9,"method":"tools/call"}`)
 	if time.Since(start) > 3*time.Second {
@@ -178,9 +181,9 @@ func TestTimeout(t *testing.T) {
 	if resp.StatusCode != 200 || !strings.Contains(body, `"code":-32001`) || !strings.Contains(body, `"id":9`) {
 		t.Fatalf("status %d body %s", resp.StatusCode, body)
 	}
-	s.Hub.mu.Lock()
-	n := len(s.Hub.pending)
-	s.Hub.mu.Unlock()
+	s.hubFor(testKey).mu.Lock()
+	n := len(s.hubFor(testKey).pending)
+	s.hubFor(testKey).mu.Unlock()
 	if n != 0 {
 		t.Fatalf("pending leak: %d", n)
 	}
@@ -230,7 +233,7 @@ func TestGetIs405(t *testing.T) {
 func TestNewConnectorReplacesOld(t *testing.T) {
 	s, ts := newTestServer(t, 5*time.Second)
 	old := fakeConnector(t, ts, true)
-	waitFor(t, s.Hub.Connected)
+	waitFor(t, s.hubFor(testKey).Connected)
 
 	// In-flight call on the old connector must fail when it is replaced.
 	done := make(chan string, 1)
@@ -239,9 +242,9 @@ func TestNewConnectorReplacesOld(t *testing.T) {
 		done <- body
 	}()
 	waitFor(t, func() bool {
-		s.Hub.mu.Lock()
-		defer s.Hub.mu.Unlock()
-		return len(s.Hub.pending) == 1
+		s.hubFor(testKey).mu.Lock()
+		defer s.hubFor(testKey).mu.Unlock()
+		return len(s.hubFor(testKey).pending) == 1
 	})
 
 	fakeConnector(t, ts, false)
@@ -260,7 +263,7 @@ func TestNewConnectorReplacesOld(t *testing.T) {
 		t.Fatal("old connector still open")
 	}
 	// New connector serves requests.
-	waitFor(t, s.Hub.Connected)
+	waitFor(t, s.hubFor(testKey).Connected)
 	resp, body := post(t, ts, miraTok, "", `{"jsonrpc":"2.0","id":6,"method":"tools/list"}`)
 	if resp.StatusCode != 200 || !strings.Contains(body, `"result"`) {
 		t.Fatalf("status %d body %s", resp.StatusCode, body)
@@ -270,9 +273,9 @@ func TestNewConnectorReplacesOld(t *testing.T) {
 func TestDisconnectGoesOffline(t *testing.T) {
 	s, ts := newTestServer(t, time.Second)
 	c := fakeConnector(t, ts, false)
-	waitFor(t, s.Hub.Connected)
+	waitFor(t, s.hubFor(testKey).Connected)
 	_ = c.Close(websocket.StatusNormalClosure, "bye")
-	waitFor(t, func() bool { return !s.Hub.Connected() })
+	waitFor(t, func() bool { return !s.hubFor(testKey).Connected() })
 	_, body := post(t, ts, miraTok, "", `{"jsonrpc":"2.0","id":2,"method":"tools/list"}`)
 	if !strings.Contains(body, "offline") {
 		t.Fatalf("body %s", body)
@@ -304,8 +307,6 @@ func newMultiServer(t *testing.T) *httptest.Server {
 	addTestDevice(t, p, "alice", "laptop", "dev-a", "mira-a")
 	addTestDevice(t, p, "bob", "laptop", "dev-b", "mira-b")
 	s := NewServer(Config{
-		AuthToken:    miraTok,
-		DeviceAuth:   func(tok string) bool { return tok == deviceTok },
 		DeviceLookup: p.LookupDeviceToken,
 		MiraLookup:   p.LookupMiraToken,
 		Timeout:      5 * time.Second,
@@ -425,13 +426,34 @@ func TestMultiUserReplaceOnlySameDevice(t *testing.T) {
 	}
 }
 
-func TestLegacySingleTokenStillWorksInMultiServer(t *testing.T) {
+// TestMCPRejectsUnknownBearer: with no legacy mode, any token that is not a
+// per-device MIRA token gets 401, and /mcp has no unauthenticated path.
+func TestMCPRejectsUnknownBearer(t *testing.T) {
 	ts := newMultiServer(t)
-	namedConnector(t, ts, deviceTok, "legacy")
+	namedConnector(t, ts, "dev-a", "alice")
 	time.Sleep(100 * time.Millisecond)
-	_, body := post(t, ts, miraTok, "", callBody)
-	if !strings.Contains(body, `"who":"legacy"`) {
-		t.Fatalf("legacy got %s", body)
+	for _, tok := range []string{"", "legacy-shared-token", "dev-a", miraTok} {
+		if resp, _ := post(t, ts, tok, "", callBody); resp.StatusCode != 401 {
+			t.Fatalf("token %q status %d, want 401", tok, resp.StatusCode)
+		}
+	}
+	// Other methods must not bypass auth either.
+	for _, m := range []string{http.MethodGet, http.MethodDelete} {
+		req, _ := http.NewRequest(m, ts.URL+"/mcp", nil)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != 401 {
+			t.Fatalf("%s without bearer: status %d, want 401", m, resp.StatusCode)
+		}
+	}
+	// A server with no lookups configured rejects everything.
+	empty := httptest.NewServer(NewServer(Config{}).Handler())
+	t.Cleanup(empty.Close)
+	if resp, _ := post(t, empty, miraTok, "", callBody); resp.StatusCode != 401 {
+		t.Fatalf("no-lookup server: status %d, want 401", resp.StatusCode)
 	}
 }
 
@@ -439,7 +461,6 @@ func TestSessionNotUsableByOtherDevice(t *testing.T) {
 	ts := newMultiServer(t)
 	namedConnector(t, ts, "dev-a", "alice")
 	namedConnector(t, ts, "dev-b", "bob")
-	namedConnector(t, ts, deviceTok, "legacy")
 	time.Sleep(100 * time.Millisecond)
 
 	resp, _ := post(t, ts, "mira-a", "", `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`)
@@ -450,7 +471,7 @@ func TestSessionNotUsableByOtherDevice(t *testing.T) {
 	if r, _ := post(t, ts, "mira-a", sid, callBody); r.StatusCode != 200 {
 		t.Fatalf("owner got %d", r.StatusCode)
 	}
-	for _, tok := range []string{"mira-b", miraTok} {
+	for _, tok := range []string{"mira-b"} {
 		if r, _ := post(t, ts, tok, sid, callBody); r.StatusCode != 404 {
 			t.Fatalf("token %q got %d, want 404", tok, r.StatusCode)
 		}

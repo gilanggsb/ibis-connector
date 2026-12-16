@@ -270,7 +270,7 @@ func (t *Tray) pairDialog() {
 }
 
 // copyMiraSetup copies the MIRA setup text and tells the user. After pairing
-// it stays silent when there is no MIRA token (legacy code).
+// it stays silent when there is no MIRA token.
 func (t *Tray) copyMiraSetup(afterPair bool) {
 	t.mu.Lock()
 	cfg := t.Cfg

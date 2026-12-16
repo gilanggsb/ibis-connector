@@ -2,11 +2,11 @@
 
 Run once before release. Not automated.
 
-1. Relay on the VPS: `RELAY_AUTH_TOKEN=<secret> relay`, behind Caddy/nginx with TLS.
-2. MIRA config: MCP server URL `https://<relay>/mcp`, `auth_token` = the secret.
-3. Laptop: install the connector and start it (tray icon appears).
-4. On the VPS run `relay pair`. Type the 6-digit code in the connector dialog.
+1. Relay on the VPS: `relay`, behind Caddy/nginx with TLS.
+2. Laptop: install the connector and start it (tray icon appears).
+3. On the VPS run `relay pair --user <u> --device <d>`. Type the 6-digit code in the connector dialog.
    - [ ] Tray shows "Connected" or "ibisOffice not open".
+4. In the tray, choose **Copy MIRA setup** and paste the fields in MIRA, MCP Servers.
 5. Choose the allowed folder in the tray menu.
 6. Open ibisOffice.
    - [ ] Tray status becomes "Connected".

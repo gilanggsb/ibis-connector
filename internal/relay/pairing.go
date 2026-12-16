@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"math/big"
 	"net/http"
 	"os"
@@ -47,9 +48,8 @@ type Paired struct {
 type codeEntry struct {
 	Hash    string    `json:"hash"`
 	Expires time.Time `json:"expires"`
-	// User and Device are set for per-device codes. Both empty = legacy code.
-	User   string `json:"user,omitempty"`
-	Device string `json:"device,omitempty"`
+	User    string    `json:"user,omitempty"`
+	Device  string    `json:"device,omitempty"`
 }
 
 // Device is one paired device. Only hashes of its tokens are stored.
@@ -66,8 +66,8 @@ type Device struct {
 
 type storeFile struct {
 	Devices []Device    `json:"devices,omitempty"`
-	Tokens  []string    `json:"tokens"` // legacy single-user device token hashes (raw tokens are never stored)
-	Codes   []codeEntry `json:"codes"`  // sha256 hex of pending pairing codes
+	Tokens  []string    `json:"tokens,omitempty"` // ignored: legacy single-token entries from old store files
+	Codes   []codeEntry `json:"codes"`            // sha256 hex of pending pairing codes
 }
 
 // PairStore keeps hashed device tokens and pending pairing codes in a JSON
@@ -83,6 +83,8 @@ type PairStore struct {
 
 	mu    sync.Mutex
 	wrong []time.Time // times of recent wrong attempts
+
+	legacyOnce sync.Once
 }
 
 // NewPairStore returns a store that uses the JSON file at path.
@@ -107,8 +109,32 @@ func (p *PairStore) load() (storeFile, error) {
 	if len(b) == 0 {
 		return f, nil
 	}
-	err = json.Unmarshal(b, &f)
-	return f, err
+	if err = json.Unmarshal(b, &f); err != nil {
+		return f, err
+	}
+	p.dropLegacy(&f)
+	return f, nil
+}
+
+// dropLegacy ignores entries of the removed single-token mode (device tokens
+// and codes without a user). It logs once. The next save removes them.
+func (p *PairStore) dropLegacy(f *storeFile) {
+	n := len(f.Tokens)
+	f.Tokens = nil
+	keep := f.Codes[:0:0]
+	for _, c := range f.Codes {
+		if c.User == "" {
+			n++
+			continue
+		}
+		keep = append(keep, c)
+	}
+	f.Codes = keep
+	if n > 0 {
+		p.legacyOnce.Do(func() {
+			log.Printf("pairing store: ignoring %d legacy single-token entries (not supported any more)", n)
+		})
+	}
 }
 
 func (p *PairStore) save(f storeFile) error {
@@ -163,9 +189,6 @@ func (p *PairStore) updateLocked(fn func(f *storeFile) error) error {
 	return p.save(f)
 }
 
-// NewCode creates a single-use 6-digit legacy code (no user, single-token mode).
-func (p *PairStore) NewCode() (string, error) { return p.newCode("", "") }
-
 // NewCodeFor creates a single-use 6-digit code that pairs one device of a user.
 func (p *PairStore) NewCodeFor(user, device string) (string, error) {
 	if !ValidName(user) || !ValidName(device) {
@@ -210,15 +233,8 @@ func randToken() (string, error) {
 	return hex.EncodeToString(raw), nil
 }
 
-// Redeem exchanges a valid code for a new device token. The code is consumed.
-func (p *PairStore) Redeem(code string) (string, error) {
-	r, err := p.RedeemPair(code)
-	return r.Token, err
-}
-
-// RedeemPair exchanges a valid code. A per-device code returns a device token
-// and a MIRA token (the device is replaced if it was paired before). A legacy
-// code returns only a device token. Only hashes are stored.
+// RedeemPair exchanges a valid code for a device token and a MIRA token (the
+// device is replaced if it was paired before). Only hashes are stored.
 func (p *PairStore) RedeemPair(code string) (Paired, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -261,10 +277,6 @@ func (p *PairStore) RedeemPair(code string) (Paired, error) {
 			return err
 		}
 		res = Paired{Token: token, User: ce.User, Device: ce.Device}
-		if ce.User == "" {
-			f.Tokens = append(f.Tokens, hashHex(token))
-			return nil
-		}
 		mira, err := randToken()
 		if err != nil {
 			return err
@@ -291,28 +303,10 @@ func (p *PairStore) RedeemPair(code string) (Paired, error) {
 	if err != nil {
 		return Paired{}, err
 	}
-	if res.User != "" && p.OnPaired != nil {
+	if p.OnPaired != nil {
 		p.OnPaired(res.User + "/" + res.Device)
 	}
 	return res, nil
-}
-
-// Verify reports whether token is a known legacy device token. It compares
-// hashes in constant time and checks every stored hash.
-func (p *PairStore) Verify(token string) bool {
-	if token == "" {
-		return false
-	}
-	f, err := p.load()
-	if err != nil {
-		return false
-	}
-	want := []byte(hashHex(token))
-	ok := 0
-	for _, h := range f.Tokens {
-		ok |= subtle.ConstantTimeCompare([]byte(h), want)
-	}
-	return ok == 1
 }
 
 // lookupDevice finds the device whose chosen token hash matches token. It
@@ -400,22 +394,6 @@ func (p *PairStore) ResetPresence() error {
 	})
 }
 
-// Revoke removes the legacy device tokens and pending legacy codes. Per-device
-// entries are not touched (see RevokeDevices).
-func (p *PairStore) Revoke() error {
-	return p.update(func(f *storeFile) error {
-		f.Tokens = nil
-		keep := f.Codes[:0:0]
-		for _, c := range f.Codes {
-			if c.User != "" {
-				keep = append(keep, c)
-			}
-		}
-		f.Codes = keep
-		return nil
-	})
-}
-
 // RevokeDevices removes the devices of user (all of them when device is empty)
 // and their pending codes. It returns the number of devices removed.
 func (p *PairStore) RevokeDevices(user, device string) (int, error) {
@@ -436,7 +414,7 @@ func (p *PairStore) RevokeDevices(user, device string) (int, error) {
 		f.Devices = keep
 		codes := f.Codes[:0:0]
 		for _, c := range f.Codes {
-			if !(c.User != "" && match(c.User, c.Device)) {
+			if !match(c.User, c.Device) {
 				codes = append(codes, c)
 			}
 		}
@@ -447,8 +425,7 @@ func (p *PairStore) RevokeDevices(user, device string) (int, error) {
 }
 
 // PairHandler serves POST /pair with body {"code":"123456"}. It answers
-// {"token":"...","mira_token":"...","user":"...","device":"..."}; the last
-// three are absent for a legacy code.
+// {"token":"...","mira_token":"...","user":"...","device":"..."}.
 func (p *PairStore) PairHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {

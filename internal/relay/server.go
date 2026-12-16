@@ -3,7 +3,6 @@ package relay
 import (
 	"context"
 	"crypto/rand"
-	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -63,16 +62,11 @@ const (
 
 // Config configures a Server.
 type Config struct {
-	// AuthToken is the bearer token MIRA sends (`auth_token` in its MCP config).
-	// An empty value rejects all requests.
-	AuthToken string
-	// DeviceAuth checks a Connector device token. A nil func rejects all.
-	DeviceAuth func(token string) bool
-	// DeviceLookup maps a device token to a device key ("user/device"). It is
-	// used for /connect when DeviceAuth does not accept the token. Optional.
+	// DeviceLookup maps a Connector device token to a device key ("user/device").
+	// Used for /connect. A nil func rejects all.
 	DeviceLookup func(token string) (key string, ok bool)
-	// MiraLookup maps a per-device MIRA token to a device key. It is used for
-	// /mcp when AuthToken does not match. Optional.
+	// MiraLookup maps a per-device MIRA token to a device key. Used for /mcp.
+	// A nil func rejects all.
 	MiraLookup func(token string) (key string, ok bool)
 	// KnownDevices lists the device keys that still exist in the store. Sweep
 	// uses it to drop hubs of revoked devices. Optional.
@@ -91,10 +85,9 @@ type Config struct {
 // Server is the HTTP handler for /mcp and /connect.
 type Server struct {
 	cfg Config
-	Hub *Hub
 
 	mu       sync.Mutex
-	sessions map[string]string // session id -> owner device key ("" = legacy)
+	sessions map[string]string // session id -> owner device key
 	devHubs  map[string]*Hub   // device key -> that device's Hub
 }
 
@@ -103,7 +96,7 @@ func NewServer(cfg Config) *Server {
 	if cfg.Timeout <= 0 {
 		cfg.Timeout = 120 * time.Second
 	}
-	return &Server{cfg: cfg, Hub: NewHub(), sessions: make(map[string]string), devHubs: make(map[string]*Hub)}
+	return &Server{cfg: cfg, sessions: make(map[string]string), devHubs: make(map[string]*Hub)}
 }
 
 // Handler returns the HTTP routes.
@@ -129,13 +122,6 @@ func bearer(r *http.Request) string {
 		return strings.TrimSpace(h[7:])
 	}
 	return ""
-}
-
-func tokenEq(got, want string) bool {
-	if want == "" || got == "" {
-		return false
-	}
-	return subtle.ConstantTimeCompare([]byte(got), []byte(want)) == 1
 }
 
 // hubFor returns the Hub of a device key, creating it on first use.
@@ -210,9 +196,7 @@ func (s *Server) handleMCP(w http.ResponseWriter, r *http.Request) {
 	tok := bearer(r)
 	var hub *Hub
 	var owner string
-	if tokenEq(tok, s.cfg.AuthToken) {
-		hub = s.Hub
-	} else if s.cfg.MiraLookup != nil && tok != "" {
+	if s.cfg.MiraLookup != nil && tok != "" {
 		if key, ok := s.cfg.MiraLookup(tok); ok {
 			hub, owner = s.hubFor(key), key
 		}
@@ -344,9 +328,7 @@ func (s *Server) handleConnect(w http.ResponseWriter, r *http.Request) {
 	tok := bearer(r)
 	var hub *Hub
 	var devKey string
-	if tok != "" && s.cfg.DeviceAuth != nil && s.cfg.DeviceAuth(tok) {
-		hub = s.Hub
-	} else if tok != "" && s.cfg.DeviceLookup != nil {
+	if tok != "" && s.cfg.DeviceLookup != nil {
 		if key, ok := s.cfg.DeviceLookup(tok); ok {
 			hub, devKey = s.hubFor(key), key
 		}

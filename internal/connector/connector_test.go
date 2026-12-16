@@ -62,17 +62,36 @@ func fakeChild() *Child {
 	}
 }
 
-const (
-	miraToken   = "mira-secret"
-	deviceToken = "device-secret"
-)
+// Tokens of the device paired by newTestStore. Tests run one at a time.
+var miraToken, deviceToken string
 
-func newRelayServer() *relay.Server {
+// newTestStore returns a store with one paired device (alice/laptop) and sets
+// miraToken and deviceToken to its tokens.
+func newTestStore(t *testing.T) *relay.PairStore {
+	t.Helper()
+	store := relay.NewPairStore(filepath.Join(t.TempDir(), "tokens.json"))
+	code, err := store.NewCodeFor("alice", "laptop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := store.RedeemPair(code)
+	if err != nil {
+		t.Fatal(err)
+	}
+	miraToken, deviceToken = res.MiraToken, res.Token
+	return store
+}
+
+func newRelayServer(store *relay.PairStore) *relay.Server {
 	return relay.NewServer(relay.Config{
-		AuthToken:  miraToken,
-		DeviceAuth: func(t string) bool { return t == deviceToken },
-		Timeout:    5 * time.Second,
+		DeviceLookup: store.LookupDeviceToken,
+		MiraLookup:   store.LookupMiraToken,
+		Timeout:      5 * time.Second,
 	})
+}
+
+func deviceOnline(srv *relay.Server) func() bool {
+	return func() bool { return srv.DeviceOnline("alice/laptop") }
 }
 
 // startRelay serves s on addr ("" = random port) and returns the base URL.
@@ -210,11 +229,11 @@ func (r *runner) stop() {
 }
 
 func TestMessagesBothWaysAndRestartOnInitialize(t *testing.T) {
-	srv := newRelayServer()
+	srv := newRelayServer(newTestStore(t))
 	ts, base := startRelay(t, srv, "")
 	defer ts.Close()
 	r := startBridge(t, base)
-	waitFor(t, "connector", srv.Hub.Connected)
+	waitFor(t, "connector", deviceOnline(srv))
 
 	pid1 := rpc(t, base, 1, "initialize")
 	if pid1 == os.Getpid() {
@@ -240,29 +259,30 @@ func TestMessagesBothWaysAndRestartOnInitialize(t *testing.T) {
 }
 
 func TestReconnectAfterRelayRestart(t *testing.T) {
-	srv := newRelayServer()
+	store := newTestStore(t)
+	srv := newRelayServer(store)
 	ts, base := startRelay(t, srv, "")
 	addr := strings.TrimPrefix(base, "http://")
 	startBridge(t, base)
-	waitFor(t, "connector", srv.Hub.Connected)
+	waitFor(t, "connector", deviceOnline(srv))
 	rpc(t, base, 1, "initialize")
 
 	killRelay(ts)
 
-	srv2 := newRelayServer()
+	srv2 := newRelayServer(store)
 	ts2, base2 := startRelay(t, srv2, addr)
 	defer ts2.Close()
-	waitFor(t, "reconnect", srv2.Hub.Connected)
+	waitFor(t, "reconnect", deviceOnline(srv2))
 	rpc(t, base2, 2, "initialize")
 }
 
 func TestPairAndConfig(t *testing.T) {
 	store := relay.NewPairStore(filepath.Join(t.TempDir(), "tokens.json"))
-	srv := relay.NewServer(relay.Config{AuthToken: miraToken, DeviceAuth: store.Verify, PairHandler: store.PairHandler()})
+	srv := relay.NewServer(relay.Config{DeviceLookup: store.LookupDeviceToken, MiraLookup: store.LookupMiraToken, PairHandler: store.PairHandler()})
 	ts := httptest.NewServer(srv.Handler())
 	defer ts.Close()
 
-	code, err := store.NewCode()
+	code, err := store.NewCodeFor("alice", "laptop")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -273,7 +293,7 @@ func TestPairAndConfig(t *testing.T) {
 	if err != nil || tok == "" {
 		t.Fatalf("pair: %q %v", tok, err)
 	}
-	if !store.Verify(tok) {
+	if _, ok := store.LookupDeviceToken(tok); !ok {
 		t.Fatal("token not accepted by relay")
 	}
 
@@ -366,7 +386,7 @@ func TestChildLargeLineAndStop(t *testing.T) {
 
 func TestKeepalivePingsAndReconnectOnDeadServer(t *testing.T) {
 	// Healthy relay: the connection survives several short ping intervals.
-	srv := newRelayServer()
+	srv := newRelayServer(newTestStore(t))
 	ts, base := startRelay(t, srv, "")
 	defer ts.Close()
 	b, err := NewBridge(Config{RelayURL: base, DeviceToken: deviceToken}, fakeChild())
@@ -385,7 +405,7 @@ func TestKeepalivePingsAndReconnectOnDeadServer(t *testing.T) {
 	done := make(chan struct{})
 	go func() { defer close(done); _ = b.Run(ctx) }()
 	defer func() { cancel(); <-done }()
-	waitFor(t, "connector", srv.Hub.Connected)
+	waitFor(t, "connector", deviceOnline(srv))
 	time.Sleep(300 * time.Millisecond)
 	if n := atomic.LoadInt32(&offline); n != 0 {
 		t.Fatalf("healthy connection dropped %d times", n)

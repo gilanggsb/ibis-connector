@@ -22,97 +22,88 @@ func newTestStore(t *testing.T) (*PairStore, *time.Time) {
 
 func TestPairValidCode(t *testing.T) {
 	p, _ := newTestStore(t)
-	code, err := p.NewCode()
+	code, err := p.NewCodeFor("alice", "laptop")
 	if err != nil || len(code) != 6 {
 		t.Fatalf("code=%q err=%v", code, err)
 	}
-	tok, err := p.Redeem(code)
-	if err != nil || tok == "" {
-		t.Fatalf("redeem: %q %v", tok, err)
+	r, err := p.RedeemPair(code)
+	if err != nil || r.Token == "" || r.MiraToken == "" {
+		t.Fatalf("redeem: %+v %v", r, err)
 	}
-	if !p.Verify(tok) {
-		t.Fatal("token should verify")
+	if k, ok := p.LookupDeviceToken(r.Token); !ok || k != "alice/laptop" {
+		t.Fatal("device token should resolve")
 	}
-	if p.Verify("nope") || p.Verify("") {
-		t.Fatal("wrong token must not verify")
+	if _, ok := p.LookupDeviceToken("nope"); ok {
+		t.Fatal("wrong token must not resolve")
 	}
-	// The raw token must not be on disk.
+	if _, ok := p.LookupDeviceToken(""); ok {
+		t.Fatal("empty token must not resolve")
+	}
+	// The raw tokens must not be on disk.
 	b, _ := os.ReadFile(p.path)
-	if strings.Contains(string(b), tok) {
+	if strings.Contains(string(b), r.Token) || strings.Contains(string(b), r.MiraToken) {
 		t.Fatal("raw token stored on disk")
 	}
 }
 
 func TestPairReusedCode(t *testing.T) {
 	p, _ := newTestStore(t)
-	code, _ := p.NewCode()
-	if _, err := p.Redeem(code); err != nil {
+	code, _ := p.NewCodeFor("alice", "laptop")
+	if _, err := p.RedeemPair(code); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := p.Redeem(code); err != ErrInvalidCode {
+	if _, err := p.RedeemPair(code); err != ErrInvalidCode {
 		t.Fatalf("want ErrInvalidCode, got %v", err)
 	}
 }
 
 func TestPairExpiredCode(t *testing.T) {
 	p, now := newTestStore(t)
-	code, _ := p.NewCode()
+	code, _ := p.NewCodeFor("alice", "laptop")
 	*now = now.Add(CodeTTL + time.Second)
-	if _, err := p.Redeem(code); err != ErrInvalidCode {
+	if _, err := p.RedeemPair(code); err != ErrInvalidCode {
 		t.Fatalf("want ErrInvalidCode, got %v", err)
 	}
 }
 
 func TestPairWrongCode(t *testing.T) {
 	p, _ := newTestStore(t)
-	code, _ := p.NewCode()
+	code, _ := p.NewCodeFor("alice", "laptop")
 	wrong := "000000"
 	if code == wrong {
 		wrong = "111111"
 	}
-	if _, err := p.Redeem(wrong); err != ErrInvalidCode {
+	if _, err := p.RedeemPair(wrong); err != ErrInvalidCode {
 		t.Fatalf("want ErrInvalidCode, got %v", err)
 	}
 }
 
 func TestPairRateLimit(t *testing.T) {
 	p, now := newTestStore(t)
-	code, _ := p.NewCode()
+	code, _ := p.NewCodeFor("alice", "laptop")
 	wrong := "000000"
 	if code == wrong {
 		wrong = "111111"
 	}
 	for i := 0; i < MaxWrongPerMinute; i++ {
-		if _, err := p.Redeem(wrong); err != ErrInvalidCode {
+		if _, err := p.RedeemPair(wrong); err != ErrInvalidCode {
 			t.Fatalf("try %d: %v", i, err)
 		}
 	}
 	// Even the right code is blocked now.
-	if _, err := p.Redeem(code); err != ErrRateLimited {
+	if _, err := p.RedeemPair(code); err != ErrRateLimited {
 		t.Fatalf("want ErrRateLimited, got %v", err)
 	}
 	// After a minute the limit resets.
 	*now = now.Add(61 * time.Second)
-	if _, err := p.Redeem(code); err != nil {
+	if _, err := p.RedeemPair(code); err != nil {
 		t.Fatalf("after window: %v", err)
-	}
-}
-
-func TestRevoke(t *testing.T) {
-	p, _ := newTestStore(t)
-	code, _ := p.NewCode()
-	tok, _ := p.Redeem(code)
-	if err := p.Revoke(); err != nil {
-		t.Fatal(err)
-	}
-	if p.Verify(tok) {
-		t.Fatal("token should be revoked")
 	}
 }
 
 func TestPairHTTP(t *testing.T) {
 	p, _ := newTestStore(t)
-	code, _ := p.NewCode()
+	code, _ := p.NewCodeFor("alice", "laptop")
 	h := p.PairHandler()
 
 	post := func(body string) *httptest.ResponseRecorder {
@@ -216,32 +207,36 @@ func TestPerDevicePairAndRevoke(t *testing.T) {
 	}
 }
 
-func TestLegacyStoreStillWorks(t *testing.T) {
+func TestLegacyStoreEntriesIgnored(t *testing.T) {
 	p, _ := newTestStore(t)
-	// A store file written by the old (single-token) version.
-	old := `{"tokens":["` + hashHex("legacy-tok") + `"],"codes":[]}`
+	// A store file written by the old (single-token) version, with a legacy
+	// device token and a pending legacy code (no user).
+	old := `{"tokens":["` + hashHex("legacy-tok") + `"],"codes":[{"hash":"` + hashHex("123456") +
+		`","expires":"2099-01-01T00:00:00Z"}]}`
 	if err := os.WriteFile(p.path, []byte(old), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if !p.Verify("legacy-tok") {
-		t.Fatal("legacy token must verify")
+	// The store loads, the legacy token resolves nowhere, the legacy code is dead.
+	if _, ok := p.LookupDeviceToken("legacy-tok"); ok {
+		t.Fatal("legacy token must not resolve as a device token")
 	}
+	if _, ok := p.LookupMiraToken("legacy-tok"); ok {
+		t.Fatal("legacy token must not resolve as a MIRA token")
+	}
+	if _, err := p.RedeemPair("123456"); err != ErrInvalidCode {
+		t.Fatalf("legacy code must not redeem, got %v", err)
+	}
+	// Per-device pairing still works and the next save drops the legacy entries.
 	code, _ := p.NewCodeFor("alice", "laptop")
 	if _, err := p.RedeemPair(code); err != nil {
 		t.Fatal(err)
 	}
-	if !p.Verify("legacy-tok") {
-		t.Fatal("legacy token must survive a per-device pairing")
-	}
-	// Legacy revoke leaves per-device entries alone.
-	if err := p.Revoke(); err != nil {
-		t.Fatal(err)
-	}
-	if p.Verify("legacy-tok") {
-		t.Fatal("legacy token should be revoked")
-	}
 	if known, _ := p.KnownDevices(); !known["alice/laptop"] {
-		t.Fatal("per-device entry must survive legacy revoke")
+		t.Fatal("per-device pairing must work")
+	}
+	raw, _ := os.ReadFile(p.path)
+	if strings.Contains(string(raw), hashHex("legacy-tok")) {
+		t.Fatal("legacy token hash should be gone after a save")
 	}
 }
 
@@ -285,7 +280,7 @@ func TestConcurrentWritersKeepAllEntries(t *testing.T) {
 			wg.Add(1)
 			go func(s *PairStore) {
 				defer wg.Done()
-				c, err := s.NewCode()
+				c, err := s.NewCodeFor("alice", "laptop")
 				if err != nil {
 					t.Error(err)
 					return

@@ -80,16 +80,11 @@ Environment variables:
 
 | Variable | Meaning |
 |----------|---------|
-| `RELAY_AUTH_TOKEN` | Optional. Legacy single token (see "Legacy mode" in section 5). At least 32 characters. If empty, legacy mode is off and only per-device MIRA tokens work. |
 | `RELAY_ACCESS_TEAM_DOMAIN` | Cloudflare Access team domain, for example `myteam.cloudflareaccess.com`. Turns on the admin UI (section 6). |
 | `RELAY_ACCESS_AUD` | AUD tag of the Access application. Needed with the line above. |
 | `RELAY_ADMIN_EMAILS` | Optional. Comma-separated emails allowed in the admin UI. |
 
-Make a long random token (only for legacy mode):
-
-```
-openssl rand -hex 32
-```
+The old single-token mode (`RELAY_AUTH_TOKEN`) was removed. The Relay ignores that variable and logs a warning. Only per-device MIRA tokens work.
 
 ### systemd unit
 
@@ -101,7 +96,7 @@ Description=MIRA ibisOffice Relay
 After=network.target
 
 [Service]
-# Optional: RELAY_AUTH_TOKEN (legacy mode), RELAY_ACCESS_TEAM_DOMAIN, RELAY_ACCESS_AUD, RELAY_ADMIN_EMAILS
+# Optional: RELAY_ACCESS_TEAM_DOMAIN, RELAY_ACCESS_AUD, RELAY_ADMIN_EMAILS
 Environment=RELAY_ACCESS_TEAM_DOMAIN=myteam.cloudflareaccess.com
 Environment=RELAY_ACCESS_AUD=PUT_THE_AUD_TAG_HERE
 Environment=RELAY_ADMIN_EMAILS=admin@example.com
@@ -122,7 +117,7 @@ systemctl daemon-reload
 systemctl enable --now ibis-relay
 ```
 
-Keep the unit file readable only by root (`chmod 600`), in case it holds `RELAY_AUTH_TOKEN`.
+Keep the unit file readable only by root (`chmod 600`), as a good habit.
 
 ### Docker (alternative to systemd)
 
@@ -138,7 +133,6 @@ docker compose exec relay /relay revoke --user alice --device laptop
 
 In `deploy/relay.env` set:
 
-- `RELAY_AUTH_TOKEN`: 32+ characters for legacy mode, or leave it empty to turn legacy mode off.
 - `RELAY_ACCESS_TEAM_DOMAIN`, `RELAY_ACCESS_AUD`, `RELAY_ADMIN_EMAILS`: for the admin UI (section 6). Leave them empty to keep the UI off.
 
 Facts about the container:
@@ -229,7 +223,7 @@ Endpoints of the Relay:
 
 | Path | Who uses it | Auth |
 |------|-------------|------|
-| `POST /mcp` | MIRA | `Authorization: Bearer <MIRA token of one device>` (or the legacy `RELAY_AUTH_TOKEN`) |
+| `POST /mcp` | MIRA | `Authorization: Bearer <MIRA token of one device>` |
 | `GET /mcp` | MIRA | Returns 405 on purpose (no standalone SSE stream). |
 | `DELETE /mcp` | MIRA | Ends a session, returns 204. |
 | `GET /connect` (WebSocket) | Connector | `Authorization: Bearer <device token>` |
@@ -294,17 +288,15 @@ relay revoke --user alice --store /var/lib/ibis-relay/relay-tokens.json         
 
 A revoke from the CLI takes effect within about 1 second: the Relay checks the store every second and drops the Connector and the MIRA token. The user must pair again.
 
-Warning: bare `relay revoke` (no `--user`) only clears the legacy device tokens. It does not touch per-device tokens. Use `--user` (and `--device`) for those.
+`relay revoke` needs `--user`. Without it the command exits with an error.
 
-### Legacy mode (single token)
+### Old single-token setups
 
-Older setups use one shared token: `RELAY_AUTH_TOKEN` on the Relay and the same value as `auth_token` in MIRA, with codes made by `relay pair` (no `--user`). This still works while `RELAY_AUTH_TOKEN` is set, but it supports only one Connector, and every MIRA user would share it.
-
-To move off it:
+The single shared token (`RELAY_AUTH_TOKEN`) was removed. After an upgrade, old tokens and codes in the store file are ignored (the Relay logs this once) and the next write drops them. To move over:
 
 1. For each person and device, run `relay pair --user <u> --device <d>` and have them pair again and paste **Copy MIRA setup** into MIRA.
-2. When all users work, clear `RELAY_AUTH_TOKEN` (leave it empty in `relay.env`, or remove the line in the unit file) and restart the Relay. The log says: `legacy single-token mode is off`.
-3. Remove the old `ibisoffice` row from MIRA. Run bare `relay revoke` to clear old legacy device tokens.
+2. Remove `RELAY_AUTH_TOKEN` from `relay.env` or the unit file.
+3. Remove the old `ibisoffice` row from MIRA.
 
 ### Connector pairing
 
@@ -392,7 +384,7 @@ Config file (mode 0600):
 
 ## Troubleshooting
 
-- MIRA gets 401: the `Auth token` in MIRA is not the MIRA token of a paired device (or it was revoked). Have the user paste **Copy MIRA setup** again. In legacy mode, `auth_token` must equal `RELAY_AUTH_TOKEN`.
+- MIRA gets 401: the `Auth token` in MIRA is not the MIRA token of a paired device (or it was revoked). Have the user paste **Copy MIRA setup** again.
 - MIRA says "Laptop is offline": that device's Connector is not running or not paired. Check `relay users` and the tray.
 - `Pairing failed`: the code expired (10 minutes), was used already, or was wrong. Run `relay pair` again.
 - `/admin` returns 404: the admin UI is off. Set `RELAY_ACCESS_TEAM_DOMAIN` and `RELAY_ACCESS_AUD`, then restart. 403: Access JWT missing or invalid, wrong AUD, or the email is not in `RELAY_ADMIN_EMAILS`. Check that the Access application covers path `/admin` of the right hostname.
@@ -400,4 +392,4 @@ Config file (mode 0600):
 - Mac: the Connector's menu bar icon is not visible. On a MacBook with a notch, the menu bar can hide icons when it is full. Quit other menu bar apps, or open System Settings → Menu Bar and allow the app (also check "Allow in the Menu Bar" there). The icon text is `ibis`.
 - Docker: `docker compose ps` should show `healthy`. If not, run `docker compose logs relay`.
 - Relay logs: `journalctl -u ibis-relay -f` (Docker: `docker compose logs -f relay`). You see `connector attached` and `connector detached`.
-- Run `test/e2e.sh` for a local test with a fake MCP server. `test/CHECKLIST.md` is the manual test with real MIRA and ibisOffice.
+- Run `test/e2e_multi.sh` for a local test with a fake MCP server. `test/CHECKLIST.md` is the manual test with real MIRA and ibisOffice.

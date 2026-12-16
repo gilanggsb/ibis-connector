@@ -8,8 +8,7 @@
 //	relay revoke --user <u> [--device <d>]  remove one device or all devices of a user
 //	relay healthcheck [--listen addr]    exit 0 if the server answers on addr (for Docker)
 //
-// Without --user, `pair` makes a legacy single-token code and `revoke` removes
-// the legacy device tokens. Names match ^[a-z0-9][a-z0-9_-]{0,31}$.
+// Both `pair` and `revoke` need --user. Names match ^[a-z0-9][a-z0-9_-]{0,31}$.
 package main
 
 import (
@@ -51,16 +50,10 @@ func main() {
 
 	switch cmd {
 	case "pair":
-		if (*user == "") != (*device == "") {
-			log.Fatal("pair needs both --user and --device (or neither for a legacy code)")
+		if *user == "" || *device == "" {
+			log.Fatal("pair needs both --user and --device")
 		}
-		var code string
-		var err error
-		if *user == "" {
-			code, err = store.NewCode()
-		} else {
-			code, err = store.NewCodeFor(*user, *device)
-		}
+		code, err := store.NewCodeFor(*user, *device)
 		if err != nil {
 			log.Fatal(err)
 		}
@@ -93,14 +86,7 @@ func main() {
 		return
 	case "revoke":
 		if *user == "" {
-			if *device != "" {
-				log.Fatal("--device needs --user")
-			}
-			if err := store.Revoke(); err != nil {
-				log.Fatal(err)
-			}
-			fmt.Println("Legacy device tokens revoked. Use --user <u> [--device <d>] for per-device tokens.")
-			return
+			log.Fatal("revoke needs --user (and optionally --device)")
 		}
 		n, err := store.RevokeDevices(*user, *device)
 		if err != nil {
@@ -113,12 +99,8 @@ func main() {
 		return
 	}
 
-	authToken := os.Getenv("RELAY_AUTH_TOKEN") // MIRA `auth_token`
-	if err := checkAuthToken(authToken); err != nil {
-		log.Fatal(err)
-	}
-	if authToken == "" {
-		log.Print("RELAY_AUTH_TOKEN is not set: legacy single-token mode is off, only per-device tokens work")
+	if os.Getenv("RELAY_AUTH_TOKEN") != "" {
+		log.Print("RELAY_AUTH_TOKEN is ignored: the single-token mode was removed, only per-device tokens work")
 	}
 	if err := store.ResetPresence(); err != nil {
 		log.Printf("reset presence: %v", err)
@@ -136,8 +118,6 @@ func main() {
 	}
 
 	cfg := relay.Config{
-		AuthToken:    authToken,
-		DeviceAuth:   store.Verify,
 		DeviceLookup: store.LookupDeviceToken,
 		MiraLookup:   store.LookupMiraToken,
 		KnownDevices: store.KnownDevices,

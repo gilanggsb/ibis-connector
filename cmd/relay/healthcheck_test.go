@@ -24,21 +24,3 @@ func TestHealthcheck(t *testing.T) {
 		t.Fatal("closed server should be unhealthy")
 	}
 }
-
-func TestCheckAuthToken(t *testing.T) {
-	if checkAuthToken("") != nil {
-		t.Error("empty should be allowed")
-	}
-	if checkAuthToken("short") == nil {
-		t.Error("short should be rejected")
-	}
-	if checkAuthToken("CHANGE_ME") == nil {
-		t.Error("CHANGE_ME should be rejected")
-	}
-	if checkAuthToken(strings.Repeat("a", 31)) == nil {
-		t.Error("31 chars should be rejected")
-	}
-	if checkAuthToken(strings.Repeat("a", 32)) != nil {
-		t.Error("32 chars should be accepted")
-	}
-}

@@ -9,7 +9,7 @@ _Run or resume: read `references/plan-execute.md`._
 **Goal:** Cut bulk (~5.3k lines Go) so the code is easier to read and maintain; only behavior change is removing legacy single-token mode.
 **Branch:** refactor/slim-relay-connector (from feat/mira-ibis-bridge)
 **Commits:** one per task on this branch (`T<n>: <summary>`), no push
-**CODER:** agy (all tasks)
+**CODER:** native (all tasks; agy denied go test in headless mode)
 **Approach:** Option 3 - safe cleanup + drop legacy + split big files. Rejected: cleanup only (keeps dead legacy paths user won't use after redeploy).
 **Assumptions:** Audit list in `.agent/mcps-refactor-scan-explore.md`; exported dead code (Hub.Status, PairStore.Redeem, config Pair) has no users outside repo; keep `if admin != nil` typed-nil guard in cmd/relay/main.go; JSON-RPC codes + 16 MB limit move to internal/proto.
 **Out of scope:** New features, Admin UI JS/CSS, Docker/Makefile behavior, protocol changes.
@@ -19,7 +19,7 @@ _Run or resume: read `references/plan-execute.md`._
 
 ## Tasks
 
-### [ ] T1. Remove legacy single-token mode
+### [x] T1. Remove legacy single-token mode
 - Waits on: none
 - Files: internal/relay/{pairing.go,server.go,pairing_test.go,server_test.go}, cmd/relay/{main.go,healthcheck.go}, internal/connector/{config.go,tray.go}, test/e2e.sh (delete; e2e_multi.sh covers it), Makefile/README/docs mentions
 - Interface: no `RELAY_AUTH_TOKEN`, no `Verify/Tokens` legacy, `pair`/`revoke` require `--user`; connector requires device pairing
