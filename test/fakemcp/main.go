@@ -1,5 +1,6 @@
 // Command fakemcp is a tiny fake MCP stdio server (newline-delimited
 // JSON-RPC) used by test/e2e.sh in place of ibisOffice. It ignores its args.
+// Set FAKEMCP_NAME to make it identify itself (default "fakemcp").
 package main
 
 import (
@@ -16,6 +17,10 @@ type req struct {
 }
 
 func main() {
+	name := os.Getenv("FAKEMCP_NAME")
+	if name == "" {
+		name = "fakemcp"
+	}
 	sc := bufio.NewScanner(os.Stdin)
 	sc.Buffer(make([]byte, 1<<20), 16<<20)
 	out := bufio.NewWriter(os.Stdout)
@@ -35,7 +40,7 @@ func main() {
 			reply(r.ID, map[string]any{
 				"protocolVersion": "2025-03-26",
 				"capabilities":    map[string]any{"tools": map[string]any{}},
-				"serverInfo":      map[string]any{"name": "fakemcp", "version": "0.0.1"},
+				"serverInfo":      map[string]any{"name": name, "version": "0.0.1"},
 			})
 		case "tools/list":
 			reply(r.ID, map[string]any{"tools": []any{map[string]any{
@@ -49,7 +54,7 @@ func main() {
 			}
 			_ = json.Unmarshal(r.Params, &p)
 			reply(r.ID, map[string]any{"content": []any{map[string]any{
-				"type": "text", "text": fmt.Sprintf("echo: %s", p.Arguments),
+				"type": "text", "text": fmt.Sprintf("echo from %s: %s", name, p.Arguments),
 			}}})
 		default:
 			b, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": r.ID,

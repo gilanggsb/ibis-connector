@@ -22,3 +22,21 @@ Run once before release. Not automated.
    - [ ] It reconnects by itself, MIRA works again.
 12. Run `relay revoke`.
    - [ ] The connector can no longer connect until it is paired again.
+
+## Multi-device (two users or two devices)
+
+Run after the single-device list above. Automated part: `bash test/e2e_multi.sh`.
+
+1. On the VPS: `relay pair --user alice --device laptop`, then `relay pair --user bob --device phone`.
+2. On each machine, pair the connector with its own code. Each connector saves its own MIRA token.
+   - [ ] Tray menu "Copy MIRA setup" gives a different token on each machine.
+3. In MIRA, add two MCP servers (for example `ibis_laptop` and `ibis_phone`), each with its own URL and token.
+   - [ ] Each MIRA server reaches only its own machine (check the document or folder it sees).
+4. Use the token of one device with a wrong token or an old session.
+   - [ ] A wrong token gives 401.
+5. Run `relay users`.
+   - [ ] Both users and devices are listed, with the right online/offline state.
+6. Quit the connector on one machine.
+   - [ ] That MIRA server gets "ibisOffice connector not connected". The other still works.
+7. Run `relay revoke --user bob --device phone`.
+   - [ ] Bob's phone can no longer connect. Alice's laptop still works.
