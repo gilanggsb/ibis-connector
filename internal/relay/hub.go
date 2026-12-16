@@ -1,5 +1,3 @@
-// Package relay implements the VPS side: an MCP Streamable-HTTP endpoint for
-// MIRA and a WebSocket endpoint for the Connector.
 package relay
 
 import (
@@ -40,7 +38,6 @@ type Hub struct {
 	mu      sync.Mutex
 	active  *connection
 	pending map[string]pendingCall // key: raw JSON-RPC id
-	status  string                 // last status text from the Connector
 }
 
 // NewHub creates an empty Hub.
@@ -55,20 +52,12 @@ func (h *Hub) Connected() bool {
 	return h.active != nil
 }
 
-// Status returns the last status text sent by the Connector.
-func (h *Hub) Status() string {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	return h.status
-}
-
 // attach makes c the active Connector. An older Connector is closed, and its
 // in-flight calls fail with ErrReplaced.
 func (h *Hub) attach(c *connection) {
 	h.mu.Lock()
 	old := h.active
 	h.active = c
-	h.status = ""
 	h.mu.Unlock()
 	if old != nil {
 		h.failPending(old)
@@ -93,7 +82,6 @@ func (h *Hub) detach(c *connection) {
 	h.mu.Lock()
 	if h.active == c {
 		h.active = nil
-		h.status = ""
 	}
 	h.mu.Unlock()
 	h.failPending(c)
@@ -132,13 +120,7 @@ func (h *Hub) readLoop(ctx context.Context, c *connection) {
 		case proto.TypeMCP:
 			h.deliver(c, env.Payload)
 		case proto.TypeStatus:
-			h.mu.Lock()
-			if h.active == c {
-				h.status = env.Status
-			}
-			h.mu.Unlock()
-		case proto.TypeError:
-			log.Printf("relay: connector error: %s", env.Error)
+			// The Connector reports its state; the relay does not use it.
 		default:
 			log.Printf("relay: unknown envelope type %q", env.Type)
 		}

@@ -14,38 +14,9 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
-)
 
-// MIRA HTTP client findings (checked against the MIRA source).
-//
-// MIRA (src/mcp/client.rs) builds its remote MCP client with rmcp's
-// StreamableHttpClientTransport. The only config MIRA sets is the URL and,
-// when the server entry has `auth_token`, `config.auth_header(token)`. rmcp
-// then sends `Authorization: Bearer <token>` on every request. The rmcp crate
-// is not vendored in the MIRA repo, so the points below about rmcp come from
-// the MCP 2025-03-26 Streamable HTTP spec and the rmcp client behavior; they
-// must be confirmed by the real E2E test (T6).
-//
-//   - Every client message is a POST to the endpoint. rmcp sends
-//     `Accept: application/json, text/event-stream` and
-//     `Content-Type: application/json`. A server may answer a request with
-//     either `application/json` or an SSE stream. The relay answers with a
-//     single `application/json` body. That is allowed and is the simplest.
-//   - Notifications (and client responses) must get `202 Accepted` with no
-//     body. rmcp treats 202 as success for these.
-//   - The server assigns `Mcp-Session-Id` in the response to `initialize`.
-//     rmcp stores it and sends it on every later request. rmcp also sends
-//     `DELETE` with the session id when it closes: answer 204.
-//   - After the `initialized` notification, rmcp opens `GET` with
-//     `Accept: text/event-stream` to receive server-initiated messages. If the
-//     server answers `405 Method Not Allowed`, rmcp treats it as "no standalone
-//     stream" and goes on. That is what the MVP does (GET -> 405).
-//   - Because the relay never opens SSE, server-initiated messages from
-//     ibisOffice are logged and dropped (see Hub.deliver).
-//   - rmcp may add `MCP-Protocol-Version` on later requests. The relay ignores
-//     it and does not validate it.
-//   - A JSON-RPC error body with HTTP 200 is used for "offline" and "timeout",
-//     so MIRA shows the message to the model instead of a transport failure.
+	"github.com/local/mira-ibis-bridge/internal/proto"
+)
 
 // JSON-RPC error codes used by the relay.
 const (
@@ -55,10 +26,7 @@ const (
 	codeInner   = -32603
 )
 
-const (
-	headerSession = "Mcp-Session-Id"
-	maxBodyBytes  = 16 << 20
-)
+const headerSession = "Mcp-Session-Id"
 
 // Config configures a Server.
 type Config struct {
@@ -150,14 +118,19 @@ func (s *Server) DeviceOnline(key string) bool {
 func (s *Server) DisconnectDevice(key string) {
 	s.mu.Lock()
 	h := s.devHubs[key]
-	for sid, owner := range s.sessions {
-		if owner == key {
-			delete(s.sessions, sid)
-		}
-	}
+	s.purgeSessions(func(owner string) bool { return owner == key })
 	s.mu.Unlock()
 	if h != nil {
 		h.Close()
+	}
+}
+
+// purgeSessions deletes the sessions whose owner matches pred. Caller holds s.mu.
+func (s *Server) purgeSessions(pred func(owner string) bool) {
+	for sid, owner := range s.sessions {
+		if pred(owner) {
+			delete(s.sessions, sid)
+		}
 	}
 }
 
@@ -180,11 +153,7 @@ func (s *Server) Sweep() {
 		}
 		delete(s.devHubs, key)
 		gone = append(gone, h)
-		for sid, owner := range s.sessions {
-			if owner == key {
-				delete(s.sessions, sid)
-			}
-		}
+		s.purgeSessions(func(owner string) bool { return owner == key })
 	}
 	s.mu.Unlock()
 	for _, h := range gone {
@@ -225,7 +194,7 @@ func (s *Server) handleMCP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handlePost(w http.ResponseWriter, r *http.Request, hub *Hub, owner string) {
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBodyBytes))
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, proto.MaxMessage))
 	if err != nil {
 		writeRPCError(w, http.StatusBadRequest, nil, codeBad, "cannot read request body")
 		return
@@ -311,17 +280,9 @@ func newSessionID() string {
 }
 
 func writeRPCError(w http.ResponseWriter, status int, id json.RawMessage, code int, msg string) {
-	if len(id) == 0 {
-		id = json.RawMessage("null")
-	}
-	out, _ := json.Marshal(map[string]any{
-		"jsonrpc": "2.0",
-		"id":      id,
-		"error":   map[string]any{"code": code, "message": msg},
-	})
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	_, _ = w.Write(out)
+	_, _ = w.Write(proto.RPCError(id, code, msg))
 }
 
 func (s *Server) handleConnect(w http.ResponseWriter, r *http.Request) {
@@ -341,7 +302,7 @@ func (s *Server) handleConnect(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		return // Accept already wrote the error
 	}
-	ws.SetReadLimit(maxBodyBytes)
+	ws.SetReadLimit(proto.MaxMessage)
 	c := &connection{ws: ws, done: make(chan struct{})}
 	hub.attach(c)
 	if devKey != "" && s.cfg.OnPresence != nil {

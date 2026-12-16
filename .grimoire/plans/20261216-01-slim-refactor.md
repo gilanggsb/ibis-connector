@@ -27,7 +27,7 @@ _Run or resume: read `references/plan-execute.md`._
 - Edge cases: old store file with legacy entries: loads, legacy entries ignored (log once)
 - Verify: `go test -race ./... && test/e2e_multi.sh` -> PASS
 
-### [ ] T2. Relay dedupe
+### [x] T2. Relay dedupe
 - Waits on: T1
 - Files: internal/relay/{ratelimit.go (new),pairing.go,admin.go,server.go,hub.go}, internal/proto/envelope.go
 - Interface: `type window` sliding limiter used by RedeemPair and admin; `purgeSessions(pred)` shared by DisconnectDevice/Sweep; `proto.RPCError(id, code, msg)` + `proto.MaxMessage`; delete Hub.Status + status field, PairStore.Redeem, unused proto.TypeError (relay log branch too); move long MIRA comment from server.go to internal/relay/doc.go

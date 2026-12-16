@@ -51,8 +51,8 @@ type Admin struct {
 
 	now func() time.Time
 
-	mu    sync.Mutex // guards audit file writes and rate state
-	rates map[string][]time.Time
+	mu    sync.Mutex // guards audit file writes
+	rates *window
 }
 
 // NewAdmin returns an Admin. Wire Online and Disconnect to the Server.
@@ -64,7 +64,7 @@ func NewAdmin(store *PairStore, v *AccessVerifier, emails []string, auditPath st
 		}
 	}
 	return &Admin{Store: store, Verifier: v, Emails: m, AuditPath: auditPath,
-		now: time.Now, rates: map[string][]time.Time{}}
+		now: time.Now, rates: newWindow(adminRatePerMn, time.Minute)}
 }
 
 func setAdminHeaders(w http.ResponseWriter) {
@@ -151,21 +151,7 @@ func (a *Admin) getOnly(w http.ResponseWriter, r *http.Request, fn func()) {
 
 // allow is a per-user sliding-window rate limit for the API.
 func (a *Admin) allow(who string) bool {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	now := a.now()
-	recent := a.rates[who][:0]
-	for _, t := range a.rates[who] {
-		if now.Sub(t) < time.Minute {
-			recent = append(recent, t)
-		}
-	}
-	if len(recent) >= adminRatePerMn {
-		a.rates[who] = recent
-		return false
-	}
-	a.rates[who] = append(recent, now)
-	return true
+	return a.rates.allow(who, a.now())
 }
 
 // csrfOK requires POST, an Origin equal to our own host, the custom header and

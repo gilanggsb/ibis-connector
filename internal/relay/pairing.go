@@ -82,14 +82,14 @@ type PairStore struct {
 	OnPaired func(key string)
 
 	mu    sync.Mutex
-	wrong []time.Time // times of recent wrong attempts
+	wrong *window // recent wrong attempts
 
 	legacyOnce sync.Once
 }
 
 // NewPairStore returns a store that uses the JSON file at path.
 func NewPairStore(path string) *PairStore {
-	return &PairStore{path: path, now: time.Now}
+	return &PairStore{path: path, now: time.Now, wrong: newWindow(MaxWrongPerMinute, time.Minute)}
 }
 
 func hashHex(s string) string {
@@ -240,15 +240,7 @@ func (p *PairStore) RedeemPair(code string) (Paired, error) {
 	defer p.mu.Unlock()
 	now := p.now()
 
-	// Drop wrong-attempt records older than a minute, then check the limit.
-	recent := p.wrong[:0]
-	for _, t := range p.wrong {
-		if now.Sub(t) < time.Minute {
-			recent = append(recent, t)
-		}
-	}
-	p.wrong = recent
-	if len(p.wrong) >= MaxWrongPerMinute {
+	if p.wrong.blocked("", now) {
 		return Paired{}, ErrRateLimited
 	}
 
@@ -263,7 +255,7 @@ func (p *PairStore) RedeemPair(code string) (Paired, error) {
 			}
 		}
 		if idx < 0 {
-			p.wrong = append(p.wrong, now)
+			p.wrong.add("", now)
 			// Persist the pruning; the error return below skips the save,
 			// so do it here.
 			_ = p.save(*f)
