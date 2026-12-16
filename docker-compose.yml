@@ -1,0 +1,29 @@
+# Usage:
+#   cp deploy/relay.env.example deploy/relay.env   # then edit
+#   docker compose up -d --build
+#   docker compose exec relay /relay pair --user alice --device laptop
+#   docker compose exec relay /relay users
+#   docker compose exec relay /relay revoke --user alice --device laptop
+services:
+  relay:
+    build: .
+    image: relay:latest
+    platform: linux/amd64
+    restart: unless-stopped
+    env_file: deploy/relay.env
+    # Listens on all interfaces inside the container; published on host loopback only.
+    # Put Cloudflare Tunnel, Caddy or nginx in front for TLS.
+    ports:
+      - "127.0.0.1:8787:8787"
+    # Store (relay-tokens.json) and audit log (relay-audit.jsonl) live in WORKDIR /data.
+    volumes:
+      - relay-data:/data
+    healthcheck:
+      test: ["CMD", "/relay", "healthcheck", "--listen", "127.0.0.1:8787"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+
+volumes:
+  relay-data:

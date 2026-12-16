@@ -1,1 +1,4 @@
 dist/
+
+deploy/relay.env
+!deploy/relay.env.example

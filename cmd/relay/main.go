@@ -6,6 +6,7 @@
 //	relay pair --user <u> --device <d>   print a 6-digit pairing code (valid 10 minutes)
 //	relay users                          list users, devices, online state
 //	relay revoke --user <u> [--device <d>]  remove one device or all devices of a user
+//	relay healthcheck [--listen addr]    exit 0 if the server answers on addr (for Docker)
 //
 // Without --user, `pair` makes a legacy single-token code and `revoke` removes
 // the legacy device tokens. Names match ^[a-z0-9][a-z0-9_-]{0,31}$.
@@ -26,7 +27,7 @@ import (
 func main() {
 	cmd := "serve"
 	args := os.Args[1:]
-	if len(args) > 0 && (args[0] == "pair" || args[0] == "revoke" || args[0] == "users") {
+	if len(args) > 0 && (args[0] == "pair" || args[0] == "revoke" || args[0] == "users" || args[0] == "healthcheck") {
 		cmd, args = args[0], args[1:]
 	}
 
@@ -37,6 +38,14 @@ func main() {
 	device := fs.String("device", "", "device name (pair, revoke)")
 	auditPath := fs.String("audit", "relay-audit.jsonl", "path of the admin audit log (JSONL, append-only)")
 	_ = fs.Parse(args)
+
+	if cmd == "healthcheck" {
+		if err := healthcheck(*listen); err != nil {
+			fmt.Fprintln(os.Stderr, "unhealthy:", err)
+			os.Exit(1)
+		}
+		return
+	}
 
 	store := relay.NewPairStore(*storePath)
 
@@ -105,6 +114,9 @@ func main() {
 	}
 
 	authToken := os.Getenv("RELAY_AUTH_TOKEN") // MIRA `auth_token`
+	if err := checkAuthToken(authToken); err != nil {
+		log.Fatal(err)
+	}
 	if authToken == "" {
 		log.Print("RELAY_AUTH_TOKEN is not set: legacy single-token mode is off, only per-device tokens work")
 	}
