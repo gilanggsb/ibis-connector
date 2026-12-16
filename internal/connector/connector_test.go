@@ -1,7 +1,6 @@
 package connector
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -26,39 +25,33 @@ import (
 	"github.com/local/mira-ibis-bridge/internal/relay"
 )
 
-// TestMain lets the test binary act as a fake MCP stdio server.
-func TestMain(m *testing.M) {
-	if os.Getenv("FAKE_MCP") == "1" {
-		fakeMCP()
-		return
-	}
-	os.Exit(m.Run())
-}
+// fakeMCPBin is the test/fakemcp binary, built once by TestMain.
+var fakeMCPBin string
 
-// fakeMCP answers each request with {pid, method}. Notifications get no reply.
-func fakeMCP() {
-	sc := bufio.NewScanner(os.Stdin)
-	sc.Buffer(make([]byte, 1<<20), 32<<20)
-	for sc.Scan() {
-		var m struct {
-			ID     json.RawMessage `json:"id"`
-			Method string          `json:"method"`
-		}
-		if json.Unmarshal(sc.Bytes(), &m) != nil || len(m.ID) == 0 {
-			continue
-		}
-		fmt.Printf(`{"jsonrpc":"2.0","id":%s,"result":{"pid":%d,"method":%q}}`+"\n", m.ID, os.Getpid(), m.Method)
+func TestMain(m *testing.M) {
+	dir, err := os.MkdirTemp("", "fakemcp")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
 	}
+	fakeMCPBin = filepath.Join(dir, "fakemcp")
+	if runtime.GOOS == "windows" {
+		fakeMCPBin += ".exe"
+	}
+	if out, err := exec.Command("go", "build", "-o", fakeMCPBin, "../../test/fakemcp").CombinedOutput(); err != nil {
+		fmt.Fprintf(os.Stderr, "build fakemcp: %v\n%s", err, out)
+		os.RemoveAll(dir)
+		os.Exit(1)
+	}
+	code := m.Run()
+	os.RemoveAll(dir)
+	os.Exit(code)
 }
 
 func fakeChild() *Child {
 	return &Child{
 		StopGrace: 2 * time.Second,
-		NewCmd: func() *exec.Cmd {
-			cmd := exec.Command(os.Args[0])
-			cmd.Env = append(os.Environ(), "FAKE_MCP=1")
-			return cmd
-		},
+		NewCmd:    func() *exec.Cmd { return exec.Command(fakeMCPBin) },
 	}
 }
 

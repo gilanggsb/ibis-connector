@@ -125,7 +125,7 @@ func (e *adminEnv) csrf() map[string]string {
 }
 
 func TestAdminOffWithoutConfig(t *testing.T) {
-	_, ts := newTestServer(t, time.Second)
+	_, ts := newTestRelay(t, relayOpts{timeout: time.Second}).both()
 	for _, p := range []string{"/admin/", "/admin", "/admin/api/devices"} {
 		resp, err := http.Get(ts.URL + p)
 		if err != nil {
@@ -338,7 +338,7 @@ func pairViaStore(t *testing.T, s *PairStore, user, device string) Paired {
 func TestAdminRevokeDisconnectsConnectorImmediately(t *testing.T) {
 	e := newAdminEnv(t)
 	p := pairViaStore(t, e.store, "alice", "laptop")
-	c := namedConnector(t, e.ts, p.Token, "alice")
+	c := dialConnector(t, e.ts, p.Token, whoReply("alice"))
 	waitFor(t, func() bool { return e.srv.DeviceOnline("alice/laptop") })
 
 	resp, body := e.do(t, "POST", "/admin/api/revoke", e.jwt(t), `{"user":"alice","device":"laptop"}`, e.csrf())
@@ -357,7 +357,7 @@ func TestAdminRevokeDisconnectsConnectorImmediately(t *testing.T) {
 func TestRepairDisconnectsOldConnectorImmediately(t *testing.T) {
 	e := newAdminEnv(t)
 	old := pairViaStore(t, e.store, "alice", "laptop")
-	c := namedConnector(t, e.ts, old.Token, "old")
+	c := dialConnector(t, e.ts, old.Token, whoReply("old"))
 	waitFor(t, func() bool { return e.srv.DeviceOnline("alice/laptop") })
 
 	// Re-pair through the public /pair endpoint (the server process).

@@ -1,5 +1,5 @@
 <!-- plan
-status: in-progress
+status: done
 phase: 1 of 1
 -->
 # Plan: Slim refactor relay + connector
@@ -51,7 +51,7 @@ _Run or resume: read `references/plan-execute.md`._
 - Edge cases: save error: logged, bridge not restarted (same as now)
 - Verify: `go test -race ./internal/connector/... && make all mac-app` -> build-ok
 
-### [ ] T5. Test helper consolidation
+### [x] T5. Test helper consolidation
 - Waits on: T3, T4
 - Files: internal/relay/helpers_test.go (new), server_test.go, admin_test.go, pairing_test.go, connector_test.go, test/lib.sh (new), test/e2e_multi.sh
 - Interface: one `newTestRelay(t, opts)` + one `dialConnector`; remove no-op waitFor; shared shell helpers; connector_test fakeMCP replaced by building/using test/fakemcp (one fake MCP)

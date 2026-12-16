@@ -11,8 +11,6 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
-
-	"github.com/local/mira-ibis-bridge/internal/proto"
 )
 
 const (
@@ -20,69 +18,6 @@ const (
 	deviceTok = "device-secret"
 	testKey   = "alice/laptop"
 )
-
-func newTestServer(t *testing.T, timeout time.Duration) (*Server, *httptest.Server) {
-	t.Helper()
-	p := NewPairStore(t.TempDir() + "/store.json")
-	addTestDevice(t, p, "alice", "laptop", deviceTok, miraTok)
-	s := NewServer(Config{
-		DeviceLookup: p.LookupDeviceToken,
-		MiraLookup:   p.LookupMiraToken,
-		Timeout:      timeout,
-	})
-	ts := httptest.NewServer(s.Handler())
-	t.Cleanup(ts.Close)
-	return s, ts
-}
-
-// fakeConnector dials /connect and answers requests with echo results.
-// If silent is true it never answers.
-func fakeConnector(t *testing.T, ts *httptest.Server, silent bool) *websocket.Conn {
-	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	url := "ws" + strings.TrimPrefix(ts.URL, "http") + "/connect"
-	c, _, err := websocket.Dial(ctx, url, &websocket.DialOptions{
-		HTTPHeader: http.Header{"Authorization": {"Bearer " + deviceTok}},
-	})
-	if err != nil {
-		t.Fatalf("dial: %v", err)
-	}
-	t.Cleanup(func() { _ = c.CloseNow() })
-	go func() {
-		for {
-			_, data, err := c.Read(context.Background())
-			if err != nil {
-				return
-			}
-			env, _ := proto.ParseEnvelope(data)
-			var h rpcHead
-			_ = json.Unmarshal(env.Payload, &h)
-			if silent || len(h.ID) == 0 {
-				continue
-			}
-			// Send a server-initiated message first: it must be dropped.
-			junk, _ := proto.Envelope{Type: proto.TypeMCP, Payload: json.RawMessage(`{"jsonrpc":"2.0","method":"notifications/progress"}`)}.Marshal()
-			_ = c.Write(context.Background(), websocket.MessageText, junk)
-			res := `{"jsonrpc":"2.0","id":` + string(h.ID) + `,"result":{"method":"` + h.Method + `"}}`
-			out, _ := proto.Envelope{Type: proto.TypeMCP, Payload: json.RawMessage(res)}.Marshal()
-			_ = c.Write(context.Background(), websocket.MessageText, out)
-		}
-	}()
-	waitFor(t, func() bool { return true })
-	return c
-}
-
-func waitFor(t *testing.T, cond func() bool) {
-	t.Helper()
-	for i := 0; i < 200; i++ {
-		if cond() {
-			return
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	t.Fatal("condition not met")
-}
 
 func post(t *testing.T, ts *httptest.Server, tok, session, body string) (*http.Response, string) {
 	t.Helper()
@@ -105,8 +40,8 @@ func post(t *testing.T, ts *httptest.Server, tok, session, body string) (*http.R
 }
 
 func TestRequestResponseAndSession(t *testing.T) {
-	s, ts := newTestServer(t, 5*time.Second)
-	fakeConnector(t, ts, false)
+	s, ts := newTestRelay(t, relayOpts{timeout: 5 * time.Second}).both()
+	dialConnector(t, ts, deviceTok, echoReply)
 	waitFor(t, s.hubFor(testKey).Connected)
 
 	resp, body := post(t, ts, miraTok, "", `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`)
@@ -139,8 +74,8 @@ func TestRequestResponseAndSession(t *testing.T) {
 }
 
 func TestNotificationGets202(t *testing.T) {
-	s, ts := newTestServer(t, 5*time.Second)
-	fakeConnector(t, ts, false)
+	s, ts := newTestRelay(t, relayOpts{timeout: 5 * time.Second}).both()
+	dialConnector(t, ts, deviceTok, echoReply)
 	waitFor(t, s.hubFor(testKey).Connected)
 	resp, body := post(t, ts, miraTok, "", `{"jsonrpc":"2.0","method":"notifications/initialized"}`)
 	if resp.StatusCode != 202 || body != "" {
@@ -149,7 +84,7 @@ func TestNotificationGets202(t *testing.T) {
 }
 
 func TestOfflineReturnsJSONRPCError(t *testing.T) {
-	_, ts := newTestServer(t, 5*time.Second)
+	_, ts := newTestRelay(t, relayOpts{timeout: 5 * time.Second}).both()
 	resp, body := post(t, ts, miraTok, "", `{"jsonrpc":"2.0","id":7,"method":"tools/list"}`)
 	if resp.StatusCode != 200 {
 		t.Fatalf("status %d", resp.StatusCode)
@@ -170,8 +105,8 @@ func TestOfflineReturnsJSONRPCError(t *testing.T) {
 }
 
 func TestTimeout(t *testing.T) {
-	s, ts := newTestServer(t, 150*time.Millisecond)
-	fakeConnector(t, ts, true)
+	s, ts := newTestRelay(t, relayOpts{timeout: 150 * time.Millisecond}).both()
+	dialConnector(t, ts, deviceTok, nil)
 	waitFor(t, s.hubFor(testKey).Connected)
 	start := time.Now()
 	resp, body := post(t, ts, miraTok, "", `{"jsonrpc":"2.0","id":9,"method":"tools/call"}`)
@@ -190,7 +125,7 @@ func TestTimeout(t *testing.T) {
 }
 
 func TestWrongTokenIs401(t *testing.T) {
-	_, ts := newTestServer(t, time.Second)
+	_, ts := newTestRelay(t, relayOpts{timeout: time.Second}).both()
 	for _, tok := range []string{"", "wrong"} {
 		resp, _ := post(t, ts, tok, "", `{"jsonrpc":"2.0","id":1,"method":"x"}`)
 		if resp.StatusCode != 401 {
@@ -205,7 +140,7 @@ func TestWrongTokenIs401(t *testing.T) {
 }
 
 func TestConnectWrongTokenIs401(t *testing.T) {
-	_, ts := newTestServer(t, time.Second)
+	_, ts := newTestRelay(t, relayOpts{timeout: time.Second}).both()
 	url := "ws" + strings.TrimPrefix(ts.URL, "http") + "/connect"
 	_, resp, err := websocket.Dial(context.Background(), url, &websocket.DialOptions{
 		HTTPHeader: http.Header{"Authorization": {"Bearer bad"}},
@@ -216,7 +151,7 @@ func TestConnectWrongTokenIs401(t *testing.T) {
 }
 
 func TestGetIs405(t *testing.T) {
-	_, ts := newTestServer(t, time.Second)
+	_, ts := newTestRelay(t, relayOpts{timeout: time.Second}).both()
 	req, _ := http.NewRequest(http.MethodGet, ts.URL+"/mcp", nil)
 	req.Header.Set("Authorization", "Bearer "+miraTok)
 	req.Header.Set("Accept", "text/event-stream")
@@ -231,8 +166,8 @@ func TestGetIs405(t *testing.T) {
 }
 
 func TestNewConnectorReplacesOld(t *testing.T) {
-	s, ts := newTestServer(t, 5*time.Second)
-	old := fakeConnector(t, ts, true)
+	s, ts := newTestRelay(t, relayOpts{timeout: 5 * time.Second}).both()
+	old := dialConnector(t, ts, deviceTok, nil)
 	waitFor(t, s.hubFor(testKey).Connected)
 
 	// In-flight call on the old connector must fail when it is replaced.
@@ -247,7 +182,7 @@ func TestNewConnectorReplacesOld(t *testing.T) {
 		return len(s.hubFor(testKey).pending) == 1
 	})
 
-	fakeConnector(t, ts, false)
+	dialConnector(t, ts, deviceTok, echoReply)
 	select {
 	case body := <-done:
 		if !strings.Contains(body, `"error"`) {
@@ -271,8 +206,8 @@ func TestNewConnectorReplacesOld(t *testing.T) {
 }
 
 func TestDisconnectGoesOffline(t *testing.T) {
-	s, ts := newTestServer(t, time.Second)
-	c := fakeConnector(t, ts, false)
+	s, ts := newTestRelay(t, relayOpts{timeout: time.Second}).both()
+	c := dialConnector(t, ts, deviceTok, echoReply)
 	waitFor(t, s.hubFor(testKey).Connected)
 	_ = c.Close(websocket.StatusNormalClosure, "bye")
 	waitFor(t, func() bool { return !s.hubFor(testKey).Connected() })
@@ -282,79 +217,17 @@ func TestDisconnectGoesOffline(t *testing.T) {
 	}
 }
 
-// addTestDevice stores a device with known tokens (only hashes are written).
-func addTestDevice(t *testing.T, p *PairStore, user, device, devTok, miraTokVal string) {
-	t.Helper()
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	f, err := p.load()
-	if err != nil {
-		t.Fatal(err)
-	}
-	f.Devices = append(f.Devices, Device{
-		ID: user + "-" + device, User: user, Device: device,
-		DeviceTokenHash: hashHex(devTok), MiraTokenHash: hashHex(miraTokVal),
-		Created: time.Now(),
-	})
-	if err := p.save(f); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func newMultiServer(t *testing.T) *httptest.Server {
-	t.Helper()
-	p := NewPairStore(t.TempDir() + "/store.json")
-	addTestDevice(t, p, "alice", "laptop", "dev-a", "mira-a")
-	addTestDevice(t, p, "bob", "laptop", "dev-b", "mira-b")
-	s := NewServer(Config{
-		DeviceLookup: p.LookupDeviceToken,
-		MiraLookup:   p.LookupMiraToken,
-		Timeout:      5 * time.Second,
-	})
-	ts := httptest.NewServer(s.Handler())
-	t.Cleanup(ts.Close)
-	return ts
-}
-
-// namedConnector answers every request with {"who": name}.
-func namedConnector(t *testing.T, ts *httptest.Server, tok, name string) *websocket.Conn {
-	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	url := "ws" + strings.TrimPrefix(ts.URL, "http") + "/connect"
-	c, _, err := websocket.Dial(ctx, url, &websocket.DialOptions{
-		HTTPHeader: http.Header{"Authorization": {"Bearer " + tok}},
-	})
-	if err != nil {
-		t.Fatalf("dial: %v", err)
-	}
-	t.Cleanup(func() { _ = c.CloseNow() })
-	go func() {
-		for {
-			_, data, err := c.Read(context.Background())
-			if err != nil {
-				return
-			}
-			env, _ := proto.ParseEnvelope(data)
-			var h rpcHead
-			_ = json.Unmarshal(env.Payload, &h)
-			if len(h.ID) == 0 {
-				continue
-			}
-			res := `{"jsonrpc":"2.0","id":` + string(h.ID) + `,"result":{"who":"` + name + `"}}`
-			out, _ := proto.Envelope{Type: proto.TypeMCP, Payload: json.RawMessage(res)}.Marshal()
-			_ = c.Write(context.Background(), websocket.MessageText, out)
-		}
-	}()
-	return c
-}
+var multiOpts = relayOpts{devices: []testDevice{
+	{"alice", "laptop", "dev-a", "mira-a"},
+	{"bob", "laptop", "dev-b", "mira-b"},
+}}
 
 const callBody = `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`
 
 func TestMultiUserRoutesToOwnConnector(t *testing.T) {
-	ts := newMultiServer(t)
-	namedConnector(t, ts, "dev-a", "alice")
-	namedConnector(t, ts, "dev-b", "bob")
+	ts := newTestRelay(t, multiOpts).ts
+	dialConnector(t, ts, "dev-a", whoReply("alice"))
+	dialConnector(t, ts, "dev-b", whoReply("bob"))
 	time.Sleep(100 * time.Millisecond)
 
 	_, body := post(t, ts, "mira-a", "", callBody)
@@ -368,8 +241,8 @@ func TestMultiUserRoutesToOwnConnector(t *testing.T) {
 }
 
 func TestMultiUserTokenCannotCrossAndUnknownIs401(t *testing.T) {
-	ts := newMultiServer(t)
-	namedConnector(t, ts, "dev-b", "bob") // only B is online
+	ts := newTestRelay(t, multiOpts).ts
+	dialConnector(t, ts, "dev-b", whoReply("bob")) // only B is online
 	time.Sleep(100 * time.Millisecond)
 
 	// A's token must not reach B's connector: A is offline.
@@ -395,7 +268,7 @@ func TestMultiUserTokenCannotCrossAndUnknownIs401(t *testing.T) {
 }
 
 func TestMultiUserOfflineError(t *testing.T) {
-	ts := newMultiServer(t)
+	ts := newTestRelay(t, multiOpts).ts
 	resp, body := post(t, ts, "mira-a", "", callBody)
 	if resp.StatusCode != 200 || !strings.Contains(body, `"code":-32000`) || !strings.Contains(body, "offline") {
 		t.Fatalf("got %d %s", resp.StatusCode, body)
@@ -403,11 +276,11 @@ func TestMultiUserOfflineError(t *testing.T) {
 }
 
 func TestMultiUserReplaceOnlySameDevice(t *testing.T) {
-	ts := newMultiServer(t)
-	old := namedConnector(t, ts, "dev-a", "alice-old")
-	namedConnector(t, ts, "dev-b", "bob")
+	ts := newTestRelay(t, multiOpts).ts
+	old := dialConnector(t, ts, "dev-a", whoReply("alice-old"))
+	dialConnector(t, ts, "dev-b", whoReply("bob"))
 	time.Sleep(100 * time.Millisecond)
-	namedConnector(t, ts, "dev-a", "alice-new")
+	dialConnector(t, ts, "dev-a", whoReply("alice-new"))
 	time.Sleep(100 * time.Millisecond)
 
 	_, body := post(t, ts, "mira-a", "", callBody)
@@ -429,8 +302,8 @@ func TestMultiUserReplaceOnlySameDevice(t *testing.T) {
 // TestMCPRejectsUnknownBearer: with no legacy mode, any token that is not a
 // per-device MIRA token gets 401, and /mcp has no unauthenticated path.
 func TestMCPRejectsUnknownBearer(t *testing.T) {
-	ts := newMultiServer(t)
-	namedConnector(t, ts, "dev-a", "alice")
+	ts := newTestRelay(t, multiOpts).ts
+	dialConnector(t, ts, "dev-a", whoReply("alice"))
 	time.Sleep(100 * time.Millisecond)
 	for _, tok := range []string{"", "legacy-shared-token", "dev-a", miraTok} {
 		if resp, _ := post(t, ts, tok, "", callBody); resp.StatusCode != 401 {
@@ -458,9 +331,9 @@ func TestMCPRejectsUnknownBearer(t *testing.T) {
 }
 
 func TestSessionNotUsableByOtherDevice(t *testing.T) {
-	ts := newMultiServer(t)
-	namedConnector(t, ts, "dev-a", "alice")
-	namedConnector(t, ts, "dev-b", "bob")
+	ts := newTestRelay(t, multiOpts).ts
+	dialConnector(t, ts, "dev-a", whoReply("alice"))
+	dialConnector(t, ts, "dev-b", whoReply("bob"))
 	time.Sleep(100 * time.Millisecond)
 
 	resp, _ := post(t, ts, "mira-a", "", `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`)
@@ -479,19 +352,13 @@ func TestSessionNotUsableByOtherDevice(t *testing.T) {
 }
 
 func TestSweepDropsRevokedDeviceAndPresenceUpdates(t *testing.T) {
-	p := NewPairStore(t.TempDir() + "/store.json")
-	addTestDevice(t, p, "alice", "laptop", "dev-a", "mira-a")
-	s := NewServer(Config{
-		DeviceLookup: p.LookupDeviceToken,
-		MiraLookup:   p.LookupMiraToken,
-		KnownDevices: p.KnownDevices,
-		OnPresence:   func(key string, on bool) { _ = p.SetPresence(key, on) },
-		Timeout:      5 * time.Second,
+	r := newTestRelay(t, relayOpts{
+		devices:  []testDevice{{"alice", "laptop", "dev-a", "mira-a"}},
+		presence: true,
 	})
-	ts := httptest.NewServer(s.Handler())
-	t.Cleanup(ts.Close)
+	s, ts, p := r.srv, r.ts, r.store
 
-	c := namedConnector(t, ts, "dev-a", "alice")
+	c := dialConnector(t, ts, "dev-a", whoReply("alice"))
 	waitFor(t, func() bool { d, _ := p.Devices(); return len(d) == 1 && d[0].Online && !d[0].LastSeen.IsZero() })
 	s.Sweep() // device still known: hub stays
 	s.mu.Lock()
