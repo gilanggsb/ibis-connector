@@ -110,6 +110,9 @@ func (c *Child) Write(msg []byte) error {
 func (c *Child) Stop() {
 	c.mu.Lock()
 	p := c.cur
+	// Detach now so Running is false and Start makes a fresh process while
+	// this one is still shutting down (its stdin is about to close).
+	c.cur = nil
 	c.mu.Unlock()
 	if p == nil {
 		return

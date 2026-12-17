@@ -55,6 +55,14 @@ func TestPingRelayDownNoHang(t *testing.T) {
 	defer stop()
 	waitFor(t, "device online", deviceOnline(srv))
 	killRelay(ts)
+	// Wait until the bridge has torn the session down (it stops the child on
+	// disconnect); a ping during teardown races with that Stop.
+	waitFor(t, "bridge offline", func() bool {
+		b.mu.Lock()
+		down := b.conn == nil
+		b.mu.Unlock()
+		return down && !b.Child.Running()
+	})
 
 	start := time.Now()
 	res := b.Ping(context.Background())
@@ -65,6 +73,6 @@ func TestPingRelayDownNoHang(t *testing.T) {
 		t.Fatalf("relay should fail: %+v", res)
 	}
 	if !res.IbisOK {
-		t.Fatalf("ibis should answer: %+v", res)
+		t.Fatalf("ibis should answer: %+v ibisErr=%q", res.String(), res.IbisErr)
 	}
 }

@@ -149,7 +149,14 @@ func (b *Bridge) pingIbis(ctx context.Context) (time.Duration, string) {
 	msg, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": id, "method": "ping"})
 	start := time.Now()
 	if err := b.Child.Write(msg); err != nil {
-		return 0, err.Error()
+		// The bridge may have stopped the child just now (relay disconnect
+		// teardown). Start a fresh one and try once more.
+		if err := b.Child.Start(); err != nil {
+			return 0, err.Error()
+		}
+		if err := b.Child.Write(msg); err != nil {
+			return 0, err.Error()
+		}
 	}
 	t := time.NewTimer(ibisPingTimeout)
 	defer t.Stop()
