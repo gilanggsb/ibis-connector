@@ -337,6 +337,15 @@ Security notes:
 - Audit log: each pair and revoke is a JSON line with who (the admin username), what and when. Path: the `--audit` flag (default `relay-audit.jsonl` next to where the Relay runs; `/data/relay-audit.jsonl` in Docker). The file is append-only, mode 0600. The UI shows the latest 200 lines.
 - Revoke from the UI also disconnects the Connector at once.
 
+### Call logs
+
+Call logs are for admins only. Users cannot see them. In the admin UI, click a user in the list. The user page shows the devices of that user and a table of the latest MIRA calls. You can filter the table, turn on auto refresh, and click a row to see its detail.
+
+- Storage: the Relay appends each call to `relay-calls.jsonl`. Path: the `--calls` flag (default `relay-calls.jsonl` next to where the Relay runs; `/data/relay-calls.jsonl` in the Docker volume). The file is mode 0600.
+- Stored: time, user, device, method, tool name, short arguments (masked, cut to 200 characters), status (`ok`, `error` or `timeout`), the masked error text, duration, and result size. A tool result with MCP `isError` counts as `error`.
+- Never stored: tokens, secrets, and the full result. Text that looks like a token is replaced with `***`.
+- Rotation: the file rotates at 20 MB and 3 old files are kept (`relay-calls.jsonl.1` and so on).
+
 ## 7. What the Connector does on the laptop
 
 The Connector starts ibisOffice as a child process:
@@ -380,7 +389,7 @@ Config file (mode 0600):
 - MIRA says "Laptop is offline": that device's Connector is not running or not paired. Check `relay users` and the tray.
 - `Pairing failed`: the code expired (10 minutes), was used already, or was wrong. Run `relay pair` again.
 - Admin UI login does not work: use https (the cookie is `Secure`). Lost the password? Run `relay admin-reset-password` (section 6). Blocked after 5 wrong tries? Wait 15 minutes.
-- Not sure where a call fails: ask the user to use the tray items **Ping** (checks the Relay and ibisOffice, with round trip times) and **Show logs** (the latest MIRA calls). Log files are in `<user config folder>/ibis-connector/logs` (Mac: `~/Library/Application Support/ibis-connector/logs`, Windows: `%AppData%\ibis-connector\logs`). Tokens are masked in them. On Windows, **Show logs** needs WebView2, or it opens the browser.
+- Not sure where a call fails: open the user page in the admin UI (section 6, Call logs) to see the latest calls, their status and errors. Ask the user to use the tray item **Ping** (checks the Relay and ibisOffice, with round trip times). The Connector also writes `connector.log` in `<user config folder>/ibis-connector/logs` (Mac: `~/Library/Application Support/ibis-connector/logs`, Windows: `%AppData%\ibis-connector\logs`).
 - Cloudflare error 1033: the DNS record points to a tunnel that has no running connector. Start `cloudflared` (or the tunnel's connector) on the VPS. If the CNAME points to an old tunnel, run `cloudflared tunnel route dns --overwrite-dns <tunnel> <hostname>`.
 - Mac: the Connector's menu bar icon is not visible. On a MacBook with a notch, the menu bar can hide icons when it is full. Quit other menu bar apps, or open System Settings → Menu Bar and allow the app (also check "Allow in the Menu Bar" there). The icon text is `ibis`.
 - Docker: `docker compose ps` should show `healthy`. If not, run `docker compose logs relay`.

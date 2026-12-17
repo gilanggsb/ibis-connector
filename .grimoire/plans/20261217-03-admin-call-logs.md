@@ -38,7 +38,7 @@ The connector keeps Ping and connector.log, but loses Show logs, the webview win
 
 ## Tasks
 
-### [ ] T1. Shared sanitizer package
+### [x] T1. Shared sanitizer package
 - CODER: native
 - Files: internal/calllog/{mask.go,mask_test.go} (new; moved from internal/connector/calllog.go),
   internal/calllog/entry.go (Entry type, Summarize(params), ParseReply(payload) -> status, msg, size
@@ -46,7 +46,7 @@ The connector keeps Ping and connector.log, but loses Show logs, the webview win
 - Accept: existing sanitizer tests pass in new package; isError table test
   (isError true with text, isError true no content, normal result, JSON-RPC error).
 
-### [ ] T2. Relay recorder + admin API
+### [x] T2. Relay recorder + admin API
 - Waits on: T1
 - CODER: native
 - Files: internal/relay/calls.go (new: ring per user, JSONL + rotation, tail load),
@@ -58,7 +58,7 @@ The connector keeps Ping and connector.log, but loses Show logs, the webview win
   and is blocked while must_change (403); planted secret never in file or API output;
   restart loads tail.
 
-### [ ] T3. Admin UI user page + call table
+### [x] T3. Admin UI user page + call table
 - Waits on: T2
 - CODER: native
 - Files: internal/relay/web/index.html, app.js, style.css, internal/relay/admin_test.go only if
@@ -66,7 +66,7 @@ The connector keeps Ping and connector.log, but loses Show logs, the webview win
 - Accept: users list -> user page with devices + calls; filters, auto refresh toggle,
   row detail panel; tidy at 1280 px and 375 px; no inline style / external URL; textContent only.
 
-### [ ] T4. Connector cleanup
+### [x] T4. Connector cleanup
 - Waits on: T1
 - CODER: native
 - Files: internal/connector/{tray.go,bridge.go,logview.go,logview_test.go,logwindow_*.go,
@@ -75,7 +75,7 @@ The connector keeps Ping and connector.log, but loses Show logs, the webview win
 - Accept: no webview import; `go mod tidy` drops webview deps; Ping still works (tests);
   connector.log still written; `make mac-app` and Windows cgo-free build pass.
 
-### [ ] T5. Docs
+### [x] T5. Docs
 - Waits on: T2-T4
 - CODER: native
 - Files: docs/admin.md, docs/user.md

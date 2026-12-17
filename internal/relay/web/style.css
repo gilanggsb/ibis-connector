@@ -27,6 +27,7 @@
     --accent-text: #0b1220;
     --danger: #f97066;
     --ok: #4ade80;
+    --warn: #fdb022;
     --notice: #1f2d4a;
     --row: #202935;
   }
@@ -85,7 +86,7 @@ a { color: var(--accent); }
 .muted { color: var(--muted); }
 .userlist { list-style: none; margin: 0; padding: 0; }
 .userlist li { display: flex; justify-content: space-between; gap: 1rem; padding: 0.5rem 0.2rem; border-bottom: 1px solid var(--border); }
-.userlist a { font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
+.userlist a { display: block; min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 form.filters { margin-bottom: 0.75rem; }
 form.filters label.check { flex-direction: row; align-items: center; flex: 0 0 auto; padding-bottom: 0.6rem; }
 select { font: inherit; padding: 0.5rem 0.6rem; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--text); min-width: 0; }
@@ -100,7 +101,7 @@ table.calls tr.clickable:hover, table.calls tr.clickable:focus-visible { backgro
 .badge { display: inline-block; padding: 0.05rem 0.55rem; border-radius: 999px; font-size: 0.78rem; font-weight: 600; border: 1px solid currentColor; }
 .st-ok { color: var(--ok); }
 .st-error { color: var(--danger); }
-.st-timeout { color: #b54708; }
+.st-timeout { color: var(--warn, #b54708); }
 .st-other { color: var(--muted); }
 .detail { margin-top: 1rem; padding: 0.25rem 1rem 1rem; background: var(--notice); border-radius: 8px; }
 .detail h3 { display: flex; justify-content: space-between; align-items: center; font-size: 1rem; }
