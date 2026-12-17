@@ -74,7 +74,7 @@ func runAdminReset(store *relay.PairStore) {
 }
 
 // runServe runs the relay server until it fails.
-func runServe(store *relay.PairStore, listen, auditPath string) {
+func runServe(store *relay.PairStore, listen, auditPath, callsPath string) {
 	if os.Getenv("RELAY_AUTH_TOKEN") != "" {
 		log.Print("RELAY_AUTH_TOKEN is ignored: the single-token mode was removed, only per-device tokens work")
 	}
@@ -93,6 +93,8 @@ func runServe(store *relay.PairStore, listen, auditPath string) {
 	}
 
 	admin := relay.NewAdmin(store, auditPath)
+	calls := relay.NewCallLog(callsPath)
+	admin.Calls = calls
 	log.Print("admin UI on at /admin/")
 
 	cfg := relay.Config{
@@ -106,6 +108,7 @@ func runServe(store *relay.PairStore, listen, auditPath string) {
 		},
 		PairHandler: store.PairHandler(),
 		Admin:       admin,
+		Calls:       calls,
 	}
 	srv := relay.NewServer(cfg)
 	store.OnPaired = srv.DisconnectDevice // re-pairing drops the old Connector at once

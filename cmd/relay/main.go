@@ -33,6 +33,7 @@ func main() {
 	user := fs.String("user", "", "user name (pair, revoke)")
 	device := fs.String("device", "", "device name (pair, revoke)")
 	auditPath := fs.String("audit", "relay-audit.jsonl", "path of the admin audit log (JSONL, append-only)")
+	callsPath := fs.String("calls", "relay-calls.jsonl", "path of the MIRA call log (JSONL, shown only in the admin UI)")
 	_ = fs.Parse(args)
 
 	if cmd == "healthcheck" {
@@ -55,6 +56,6 @@ func main() {
 	case "admin-reset-password":
 		runAdminReset(store)
 	default:
-		runServe(store, *listen, *auditPath)
+		runServe(store, *listen, *auditPath, *callsPath)
 	}
 }

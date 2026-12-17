@@ -131,6 +131,7 @@ func (h *Hub) readLoop(ctx context.Context, c *connection) {
 type rpcHead struct {
 	ID     json.RawMessage `json:"id"`
 	Method string          `json:"method"`
+	Params json.RawMessage `json:"params,omitempty"`
 }
 
 // deliver hands a message from the Connector to the waiting HTTP request.

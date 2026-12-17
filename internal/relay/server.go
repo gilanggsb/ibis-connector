@@ -15,6 +15,7 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/local/mira-ibis-bridge/internal/calllog"
 	"github.com/local/mira-ibis-bridge/internal/proto"
 )
 
@@ -46,6 +47,8 @@ type Config struct {
 	PairHandler http.Handler
 	// Admin, if set, is served under /admin/ (see Admin). Nil means /admin is off (404).
 	Admin http.Handler
+	// Calls, if set, records every MIRA call (see CallLog). Optional.
+	Calls *CallLog
 	// Timeout is the max wait for a response from the Connector. Default 120 s.
 	Timeout time.Duration
 }
@@ -259,20 +262,35 @@ func forwardNotification(w http.ResponseWriter, r *http.Request, hub *Hub, body 
 func (s *Server) forwardCall(w http.ResponseWriter, r *http.Request, hub *Hub, owner string, head rpcHead, body []byte) {
 	ctx, cancel := context.WithTimeout(r.Context(), s.cfg.Timeout)
 	defer cancel()
+	start := time.Now()
+	ent := Entry{Time: start.UTC(), ID: string(head.ID), Method: head.Method}
+	ent.User, ent.Device, _ = strings.Cut(owner, "/")
+	ent.Tool, ent.Args = calllog.Summarize(head.Method, head.Params)
+	record := func(status, msg string, size int) {
+		ent.Status, ent.Error, ent.Size = status, msg, size
+		ent.DurMS = time.Since(start).Milliseconds()
+		s.cfg.Calls.Record(ent)
+	}
 	resp, err := hub.Call(ctx, head.ID, body)
 	if err != nil {
 		switch {
 		case errors.Is(err, ErrOffline):
+			record(calllog.StatusError, err.Error(), 0)
 			writeRPCError(w, http.StatusOK, head.ID, codeOffline, err.Error())
 		case errors.Is(err, context.DeadlineExceeded):
+			record(calllog.StatusTimeout, "ibisOffice did not answer in time", 0)
 			writeRPCError(w, http.StatusOK, head.ID, codeTimeout, "ibisOffice did not answer in time")
 		case errors.Is(err, context.Canceled):
 			// The HTTP client went away. Nothing to write.
+			record(calllog.StatusError, "client canceled", 0)
 		default:
+			record(calllog.StatusError, err.Error(), 0)
 			writeRPCError(w, http.StatusOK, head.ID, codeInner, err.Error())
 		}
 		return
 	}
+	status, msg, size := calllog.ParseReply(resp)
+	record(status, msg, size)
 	if head.Method == "initialize" && !hasRPCError(resp) {
 		sid := newSessionID()
 		s.mu.Lock()

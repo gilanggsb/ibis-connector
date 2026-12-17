@@ -32,6 +32,8 @@ type Admin struct {
 	// Online and Disconnect link to the running Server. Both optional.
 	Online     func(key string) bool
 	Disconnect func(key string)
+	// Calls is the call log served at /admin/api/calls. Optional (empty list).
+	Calls *CallLog
 
 	now func() time.Time
 
@@ -106,6 +108,8 @@ func (a *Admin) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		a.getOnly(w, r, a.listDevices(w))
 	case "/admin/api/audit":
 		a.getOnly(w, r, a.listAudit(w))
+	case "/admin/api/calls":
+		a.getOnly(w, r, a.listCalls(w, r))
 	case "/admin/api/pair":
 		a.mutate(w, r, user, a.doPair)
 	case "/admin/api/revoke":

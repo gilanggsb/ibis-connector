@@ -16,12 +16,14 @@ import (
 const testNewPass = "a-new-strong-password"
 
 type adminEnv struct {
-	store *PairStore
-	srv   *Server
-	admin *Admin
-	ts    *httptest.Server
-	audit string
-	pass  string // one-time bootstrap password
+	store     *PairStore
+	srv       *Server
+	admin     *Admin
+	ts        *httptest.Server
+	audit     string
+	calls     *CallLog
+	callsPath string
+	pass      string // one-time bootstrap password
 
 	mu  sync.Mutex
 	clk time.Time
@@ -51,12 +53,16 @@ func newAdminEnv(t *testing.T) *adminEnv {
 	e.pass = pw
 	e.admin = NewAdmin(e.store, e.audit)
 	e.admin.now = e.now
+	e.callsPath = t.TempDir() + "/calls.jsonl"
+	e.calls = NewCallLog(e.callsPath)
+	e.admin.Calls = e.calls
 	e.srv = NewServer(Config{
 		DeviceLookup: e.store.LookupDeviceToken,
 		MiraLookup:   e.store.LookupMiraToken,
 		KnownDevices: e.store.KnownDevices,
 		PairHandler:  e.store.PairHandler(),
 		Admin:        e.admin,
+		Calls:        e.calls,
 		Timeout:      5 * time.Second,
 	})
 	e.admin.Online, e.admin.Disconnect = e.srv.DeviceOnline, e.srv.DisconnectDevice
@@ -156,7 +162,7 @@ func TestAdminOffWithoutConfig(t *testing.T) {
 
 func TestAdminAPINeedsSession(t *testing.T) {
 	e := newAdminEnv(t)
-	for _, p := range []string{"/admin/api/me", "/admin/api/devices", "/admin/api/audit"} {
+	for _, p := range []string{"/admin/api/me", "/admin/api/devices", "/admin/api/audit", "/admin/api/calls"} {
 		if resp, _ := e.do(t, "GET", p, "", "", nil); resp.StatusCode != 401 {
 			t.Errorf("GET %s: %d, want 401", p, resp.StatusCode)
 		}
@@ -232,7 +238,7 @@ func TestAdminLoginRateLimit(t *testing.T) {
 func TestAdminMustChangeBlocksAPI(t *testing.T) {
 	e := newAdminEnv(t)
 	sid := e.login(t)
-	for _, p := range []string{"/admin/api/me", "/admin/api/devices", "/admin/api/audit"} {
+	for _, p := range []string{"/admin/api/me", "/admin/api/devices", "/admin/api/audit", "/admin/api/calls"} {
 		if resp, _ := e.do(t, "GET", p, sid, "", nil); resp.StatusCode != 403 {
 			t.Errorf("GET %s: %d, want 403", p, resp.StatusCode)
 		}
