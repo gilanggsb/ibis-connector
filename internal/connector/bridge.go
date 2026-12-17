@@ -38,6 +38,8 @@ type Bridge struct {
 	// PingInterval and PingTimeout set the WebSocket keepalive (default 30 s,
 	// 10 s). Cloudflare drops idle sockets after about 100 s.
 	PingInterval, PingTimeout time.Duration
+	// Calls, if set, records each MIRA request and its reply.
+	Calls *CallLog
 
 	mu   sync.Mutex
 	conn *websocket.Conn
@@ -50,7 +52,7 @@ func NewBridge(cfg Config, child *Child) (*Bridge, error) {
 	if err != nil {
 		return nil, err
 	}
-	b := &Bridge{WSURL: ws, Token: cfg.DeviceToken, Child: child}
+	b := &Bridge{WSURL: ws, Token: cfg.DeviceToken, Child: child, Calls: DefaultCalls()}
 	return b, nil
 }
 
@@ -180,8 +182,10 @@ func (b *Bridge) toChild(payload json.RawMessage) {
 	var head struct {
 		ID     json.RawMessage `json:"id"`
 		Method string          `json:"method"`
+		Params json.RawMessage `json:"params"`
 	}
 	_ = json.Unmarshal(payload, &head)
+	b.Calls.Begin(head.ID, head.Method, head.Params)
 
 	var err error
 	switch {
@@ -207,12 +211,14 @@ func (b *Bridge) replyError(id json.RawMessage, msg string) {
 	if len(id) == 0 || string(id) == "null" {
 		return
 	}
+	b.Calls.Fail(id, msg)
 	out := proto.RPCError(id, -32603, "ibisOffice: "+msg)
 	b.send(proto.Envelope{Type: proto.TypeMCP, Payload: out})
 }
 
 // fromChild forwards one line from the child to the Relay.
 func (b *Bridge) fromChild(line []byte) {
+	b.Calls.End(line)
 	b.send(proto.Envelope{Type: proto.TypeMCP, Payload: json.RawMessage(line)})
 }
 

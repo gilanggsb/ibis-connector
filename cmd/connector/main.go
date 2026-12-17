@@ -50,6 +50,14 @@ func main() {
 		cfg.IbisPath = *ibisPath
 	}
 
+	if dir, err := connector.LogDir(); err != nil {
+		log.Printf("log folder: %v", err)
+	} else if _, closeLogs, err := connector.SetupLogging(dir); err != nil {
+		log.Printf("log files: %v", err)
+	} else {
+		defer closeLogs()
+	}
+
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
