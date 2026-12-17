@@ -45,6 +45,11 @@
 <p id="msg" class="err" role="status"></p>
 </section>
 <section>
+<h2>Users</h2>
+<ul id="users" class="userlist"></ul>
+<p id="users-empty" class="empty" hidden>No users yet.</p>
+</section>
+<section>
 <h2>Devices</h2>
 <div class="scroll"><table id="devices" class="stack"><thead><tr><th>User</th><th>Device</th><th>State</th><th>Last seen</th><th></th></tr></thead><tbody></tbody></table></div>
 <p id="devices-empty" class="empty" hidden>No devices yet. Create a pairing code above.</p>
@@ -53,6 +58,30 @@
 <h2>Audit log</h2>
 <div class="scroll"><table id="audit" class="stack"><thead><tr><th>Time</th><th>Who</th><th>Action</th><th>Target</th></tr></thead><tbody></tbody></table></div>
 <p id="audit-empty" class="empty" hidden>No audit entries yet.</p>
+</section>
+</main>
+<main id="user-view" class="wide" hidden>
+<p><a href="#/" id="back" class="back">&larr; Back to all users</a></p>
+<section>
+<h2>User <span id="u-name"></span></h2>
+<div class="scroll"><table id="u-devices" class="stack"><thead><tr><th>Device</th><th>State</th><th>Last seen</th><th></th></tr></thead><tbody></tbody></table></div>
+<p id="u-devices-empty" class="empty" hidden>No devices for this user.</p>
+</section>
+<section>
+<h2>Call log</h2>
+<form id="c-filter" class="row filters">
+<label>Device <select id="f-device"><option value="">All devices</option></select></label>
+<label>Status <select id="f-status"><option value="">All</option><option value="ok">ok</option><option value="error">error</option><option value="timeout">timeout</option></select></label>
+<label>Search <input id="f-q" type="search" maxlength="100" autocomplete="off"></label>
+<label class="check"><input id="f-auto" type="checkbox" checked> Auto refresh (5 s)</label>
+</form>
+<table id="calls" class="calls"><thead><tr><th class="c-time">Time</th><th class="c-dev">Device</th><th class="c-tool">Tool / method</th><th class="c-status">Status</th><th class="c-dur">Duration</th></tr></thead><tbody></tbody></table>
+<p id="calls-empty" class="empty" hidden>No calls recorded.</p>
+<div id="detail" class="detail" hidden>
+<h3>Call detail <button type="button" id="detail-close" class="secondary">Close</button></h3>
+<dl id="detail-list"></dl>
+</div>
+<p id="calls-msg" class="err" role="status"></p>
 </section>
 </main>
 </body>
