@@ -18,6 +18,7 @@ func runLogWindow(url string) {
 	w.SetTitle("ibis Connector Logs")
 	w.SetSize(1000, 700, webview.HintMin)
 	w.Navigate(url)
+	showWindow(w.Window())
 	w.Run()
 }
 
