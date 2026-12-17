@@ -5,7 +5,6 @@ import (
 	"log"
 	"net/http"
 	"os"
-	"strings"
 	"time"
 
 	"github.com/local/mira-ibis-bridge/internal/relay"
@@ -88,16 +87,8 @@ func runServe(store *relay.PairStore, listen, auditPath string) {
 		log.Printf("ADMIN FIRST LOGIN: user %q, one-time password %s (shown only once, must be changed at first login)", relay.AdminUser, pw)
 	}
 
-	// The admin UI is off unless Cloudflare Access is configured.
-	var admin *relay.Admin
-	team, aud := os.Getenv("RELAY_ACCESS_TEAM_DOMAIN"), os.Getenv("RELAY_ACCESS_AUD")
-	if team != "" && aud != "" {
-		admin = relay.NewAdmin(store, relay.NewAccessVerifier(team, aud),
-			strings.Split(os.Getenv("RELAY_ADMIN_EMAILS"), ","), auditPath)
-		log.Printf("admin UI on at /admin/ (Access team %s)", team)
-	} else {
-		log.Print("admin UI off: set RELAY_ACCESS_TEAM_DOMAIN and RELAY_ACCESS_AUD to enable it")
-	}
+	admin := relay.NewAdmin(store, auditPath)
+	log.Print("admin UI on at /admin/")
 
 	cfg := relay.Config{
 		DeviceLookup: store.LookupDeviceToken,
@@ -109,15 +100,11 @@ func runServe(store *relay.PairStore, listen, auditPath string) {
 			}
 		},
 		PairHandler: store.PairHandler(),
-	}
-	if admin != nil {
-		cfg.Admin = admin
+		Admin:       admin,
 	}
 	srv := relay.NewServer(cfg)
 	store.OnPaired = srv.DisconnectDevice // re-pairing drops the old Connector at once
-	if admin != nil {
-		admin.Online, admin.Disconnect = srv.DeviceOnline, srv.DisconnectDevice
-	}
+	admin.Online, admin.Disconnect = srv.DeviceOnline, srv.DisconnectDevice
 	go func() {
 		// A short interval makes `relay revoke` (a separate process) take effect fast.
 		for range time.Tick(time.Second) {

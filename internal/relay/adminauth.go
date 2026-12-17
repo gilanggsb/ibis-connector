@@ -7,6 +7,7 @@ import (
 	"errors"
 	"math/big"
 	"time"
+	"unicode/utf8"
 
 	"golang.org/x/crypto/argon2"
 )
@@ -146,4 +147,41 @@ func (p *PairStore) VerifyAdmin(user, password string) (ok, mustChange bool, err
 		return false, false, nil
 	}
 	return true, f.Admin.MustChange, nil
+}
+
+// MinAdminPassword is the minimum length (in characters) of a new password.
+const MinAdminPassword = 12
+
+var (
+	// ErrBadPassword means the current password is wrong.
+	ErrBadPassword = errors.New("current password is wrong")
+	// ErrWeakPassword means the new password is shorter than MinAdminPassword.
+	ErrWeakPassword = errors.New("new password must be at least 12 characters")
+	// ErrSamePassword means the new password equals the current one.
+	ErrSamePassword = errors.New("new password must differ from the current one")
+)
+
+// SetAdminPassword checks the current password, then stores newPassword with
+// must_change=false.
+func (p *PairStore) SetAdminPassword(current, newPassword string) error {
+	return p.update(func(f *storeFile) error {
+		if f.Admin == nil {
+			return errors.New("no admin credential")
+		}
+		if !f.Admin.verify(current) {
+			return ErrBadPassword
+		}
+		if utf8.RuneCountInString(newPassword) < MinAdminPassword {
+			return ErrWeakPassword
+		}
+		if subtle.ConstantTimeCompare([]byte(current), []byte(newPassword)) == 1 {
+			return ErrSamePassword
+		}
+		c, err := newAdminCred(newPassword, false, p.now())
+		if err != nil {
+			return err
+		}
+		f.Admin = c
+		return nil
+	})
 }
