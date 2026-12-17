@@ -3,6 +3,65 @@
 
 const $ = (id) => document.getElementById(id);
 
+class ApiError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}
+
+let timer = null;
+let mustChange = false;
+
+// show picks the one visible view: 'login', 'change' or 'app'.
+function show(view) {
+  $('login-view').hidden = view !== 'login';
+  $('change-view').hidden = view !== 'change';
+  $('app').hidden = view !== 'app';
+  $('logout').hidden = view === 'login';
+  if (view !== 'app') {
+    clearInterval(timer);
+    timer = null;
+    $('me').textContent = '';
+  }
+}
+
+function showLogin(text) {
+  mustChange = false;
+  show('login');
+  $('login-msg').textContent = text || '';
+  $('l-pass').value = '';
+}
+
+function enter(m) {
+  mustChange = !!m.must_change;
+  $('login-msg').textContent = '';
+  $('change-msg').textContent = '';
+  $('l-pass').value = '';
+  if (mustChange) {
+    show('change');
+    return;
+  }
+  show('app');
+  $('me').textContent = m.user;
+  refresh();
+  if (!timer) timer = setInterval(refresh, 10000);
+}
+
+// onFail handles a failed call: 401 means the session is gone.
+function onFail(e) {
+  if (e.status === 401) {
+    showLogin('Please log in.');
+    return;
+  }
+  if (e.status === 403) {
+    // Maybe a password change is now required: re-read the state.
+    api('me').then(enter).catch(() => say(e.message));
+    return;
+  }
+  say(e.message);
+}
+
 async function api(path, body) {
   const opts = { headers: {} };
   if (body !== undefined) {
@@ -13,7 +72,7 @@ async function api(path, body) {
   }
   const res = await fetch('/admin/api/' + path, opts);
   if (!res.ok) {
-    throw new Error((await res.text()).trim() || 'HTTP ' + res.status);
+    throw new ApiError(res.status, (await res.text()).trim() || 'HTTP ' + res.status);
   }
   return res.json();
 }
@@ -41,12 +100,13 @@ async function revoke(user, device) {
     await api('revoke', device ? { user, device } : { user });
     say('');
   } catch (e) {
-    say(e.message);
+    onFail(e);
   }
   refresh();
 }
 
 async function refresh() {
+  if (mustChange) return;
   try {
     const [devs, audit] = await Promise.all([api('devices'), api('audit')]);
     const tb = $('devices').tBodies[0];
@@ -82,7 +142,7 @@ async function refresh() {
       ab.appendChild(tr);
     }
   } catch (e) {
-    say(e.message);
+    onFail(e);
   }
 }
 
@@ -95,11 +155,57 @@ $('pair-form').addEventListener('submit', async (ev) => {
     $('code-box').hidden = false;
     say('');
   } catch (e) {
-    say(e.message);
+    onFail(e);
   }
   refresh();
 });
 
-api('me').then((m) => { $('me').textContent = m.email; }).catch((e) => say(e.message));
-refresh();
-setInterval(refresh, 10000);
+$('login-form').addEventListener('submit', async (ev) => {
+  ev.preventDefault();
+  try {
+    const m = await api('login', { username: $('l-user').value, password: $('l-pass').value });
+    enter(m);
+  } catch (e) {
+    $('l-pass').value = '';
+    $('login-msg').textContent = e.status === 429
+      ? 'Too many attempts. Try again later.'
+      : e.status === 401
+        ? 'Invalid username or password.'
+        : e.message;
+  }
+});
+
+$('change-form').addEventListener('submit', async (ev) => {
+  ev.preventDefault();
+  const msg = $('change-msg');
+  const nw = $('c-new').value;
+  if (nw.length < 12) {
+    msg.textContent = 'New password must be at least 12 characters.';
+    return;
+  }
+  if (nw !== $('c-new2').value) {
+    msg.textContent = 'New password and confirmation do not match.';
+    return;
+  }
+  try {
+    const m = await api('change-password', { current: $('c-cur').value, new: nw });
+    $('c-cur').value = '';
+    $('c-new').value = '';
+    $('c-new2').value = '';
+    enter(m);
+  } catch (e) {
+    // 401 here means a wrong current password, not a lost session.
+    msg.textContent = e.status === 429 ? 'Too many attempts. Try again later.' : e.message;
+  }
+});
+
+$('logout').addEventListener('click', async () => {
+  try {
+    await api('logout', {});
+  } catch (e) {
+    // The session may already be gone; show the login form anyway.
+  }
+  showLogin('');
+});
+
+api('me').then(enter).catch(onFail);

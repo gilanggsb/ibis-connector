@@ -12,3 +12,5 @@ th, td { text-align: left; padding: 0.3rem 0.5rem; border-bottom: 1px solid #eee
 .offline { color: #777; }
 #code { font-size: 1.6rem; letter-spacing: 0.15rem; }
 #msg { color: #a30000; }
+.err { color: #a30000; }
+[hidden] { display: none !important; }

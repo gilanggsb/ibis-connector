@@ -8,8 +8,32 @@
 <script src="/admin/app.js" defer></script>
 </head>
 <body>
-<header><h1>Ibis relay admin</h1><span id="me"></span></header>
-<main>
+<header><h1>Ibis relay admin</h1><span><span id="me"></span> <button type="button" id="logout" hidden>Log out</button></span></header>
+<main id="login-view" hidden>
+<section>
+<h2>Log in</h2>
+<form id="login-form">
+<label>Username <input id="l-user" value="admin" required autocomplete="username"></label>
+<label>Password <input id="l-pass" type="password" required autocomplete="current-password"></label>
+<button type="submit">Log in</button>
+</form>
+<p id="login-msg" class="err" role="status"></p>
+</section>
+</main>
+<main id="change-view" hidden>
+<section>
+<h2>Change password</h2>
+<p>You must set a new password before you continue (at least 12 characters).</p>
+<form id="change-form">
+<label>Current password <input id="c-cur" type="password" required autocomplete="current-password"></label>
+<label>New password <input id="c-new" type="password" required minlength="12" autocomplete="new-password"></label>
+<label>Confirm new password <input id="c-new2" type="password" required minlength="12" autocomplete="new-password"></label>
+<button type="submit">Change password</button>
+</form>
+<p id="change-msg" class="err" role="status"></p>
+</section>
+</main>
+<main id="app" hidden>
 <section>
 <h2>Create pairing code</h2>
 <form id="pair-form">
