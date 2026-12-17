@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"runtime"
 	"sync"
+	"time"
 
 	"fyne.io/systray"
 )
@@ -59,6 +60,7 @@ type Tray struct {
 	child  string
 	gen    int // bridge generation; callbacks from older bridges are ignored
 
+	bridge     *Bridge // running bridge, nil if none
 	statusItem *systray.MenuItem
 }
 
@@ -85,6 +87,7 @@ func (t *Tray) onReady() {
 	pairItem := systray.AddMenuItem("Pair with code...", "Enter the 6-digit pairing code")
 	folderItem := systray.AddMenuItem("Choose folder...", "Folder ibisOffice may use")
 	miraItem := systray.AddMenuItem("Copy MIRA setup", "Copy the MIRA MCP server fields")
+	pingItem := systray.AddMenuItem("Ping", "Check the relay and ibisOffice")
 	loginItem := systray.AddMenuItemCheckbox("Start at login", "Start the Connector at login", false)
 	t.mu.Lock()
 	connected := !t.Cfg.Paused
@@ -104,11 +107,11 @@ func (t *Tray) onReady() {
 	t.refresh()
 	t.startBridge()
 
-	go t.menuLoop(auto, pairItem, folderItem, miraItem, loginItem, connItem, quitItem)
+	go t.menuLoop(auto, pairItem, folderItem, miraItem, pingItem, loginItem, connItem, quitItem)
 }
 
 // menuLoop handles menu clicks until the user quits.
-func (t *Tray) menuLoop(auto *Autostart, pairItem, folderItem, miraItem, loginItem, connItem, quitItem *systray.MenuItem) {
+func (t *Tray) menuLoop(auto *Autostart, pairItem, folderItem, miraItem, pingItem, loginItem, connItem, quitItem *systray.MenuItem) {
 	for {
 		select {
 		case <-pairItem.ClickedCh:
@@ -117,6 +120,8 @@ func (t *Tray) menuLoop(auto *Autostart, pairItem, folderItem, miraItem, loginIt
 			t.folderDialog()
 		case <-miraItem.ClickedCh:
 			t.copyMiraSetup(false)
+		case <-pingItem.ClickedCh:
+			t.pingDialog()
 		case <-loginItem.ClickedCh:
 			if auto == nil {
 				continue
@@ -202,6 +207,7 @@ func (t *Tray) startBridge() {
 	done := make(chan struct{})
 	t.mu.Lock()
 	t.cancel, t.done = cancel, done
+	t.bridge = b
 	t.mu.Unlock()
 	go func() {
 		defer close(done)
@@ -214,6 +220,7 @@ func (t *Tray) stopBridge() {
 	t.mu.Lock()
 	cancel, done := t.cancel, t.done
 	t.cancel, t.done = nil, nil
+	t.bridge = nil
 	t.mu.Unlock()
 	if cancel != nil {
 		cancel()
@@ -288,6 +295,21 @@ func (t *Tray) copyMiraSetup(afterPair bool) {
 		return
 	}
 	ShowInfo("MIRA setup copied. Paste each line in MIRA, MCP Servers:\n\n" + text)
+}
+
+// pingDialog runs Bridge.Ping and shows the result. The dialog blocks, so the
+// ping runs first and only then the result is shown.
+func (t *Tray) pingDialog() {
+	t.mu.Lock()
+	b := t.bridge
+	t.mu.Unlock()
+	if b == nil {
+		ShowInfo("Ping failed: the connector is not running (not paired or paused).")
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	ShowInfo("Ping result\n\n" + b.Ping(ctx).String())
 }
 
 func (t *Tray) folderDialog() {

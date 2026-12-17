@@ -45,6 +45,8 @@ func main() {
 				"capabilities":    map[string]any{"tools": map[string]any{}},
 				"serverInfo":      map[string]any{"name": name, "version": "0.0.1"},
 			})
+		case "ping":
+			reply(r.ID, r.Method, map[string]any{})
 		case "tools/list":
 			reply(r.ID, r.Method, map[string]any{"tools": []any{map[string]any{
 				"name":        "echo",

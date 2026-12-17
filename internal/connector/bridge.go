@@ -41,9 +41,10 @@ type Bridge struct {
 	// Calls, if set, records each MIRA request and its reply.
 	Calls *CallLog
 
-	mu   sync.Mutex
-	conn *websocket.Conn
-	ctx  context.Context
+	mu    sync.Mutex
+	conn  *websocket.Conn
+	ctx   context.Context
+	pings pingWaiters
 }
 
 // NewBridge builds a Bridge from a config and a child command factory.
@@ -218,6 +219,9 @@ func (b *Bridge) replyError(id json.RawMessage, msg string) {
 
 // fromChild forwards one line from the child to the Relay.
 func (b *Bridge) fromChild(line []byte) {
+	if b.pings.consume(line) {
+		return // reply to an internal ping: not for the Relay, not a MIRA call
+	}
 	b.Calls.End(line)
 	b.send(proto.Envelope{Type: proto.TypeMCP, Payload: json.RawMessage(line)})
 }
