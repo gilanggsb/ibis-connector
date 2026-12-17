@@ -78,6 +78,11 @@ func runServe(store *relay.PairStore, listen, auditPath string) {
 	if os.Getenv("RELAY_AUTH_TOKEN") != "" {
 		log.Print("RELAY_AUTH_TOKEN is ignored: the single-token mode was removed, only per-device tokens work")
 	}
+	for _, name := range []string{"RELAY_ACCESS_TEAM_DOMAIN", "RELAY_ACCESS_AUD", "RELAY_ADMIN_EMAILS"} {
+		if os.Getenv(name) != "" {
+			log.Printf("%s is ignored: admin login now uses username/password", name)
+		}
+	}
 	if err := store.ResetPresence(); err != nil {
 		log.Printf("reset presence: %v", err)
 	}

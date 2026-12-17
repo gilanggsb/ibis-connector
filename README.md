@@ -6,7 +6,7 @@ MIRA on a VPS controls the ibisOffice window open on a user's laptop. The user s
 - **Connector** (`cmd/connector`, laptop): a tray app. It runs `ibisOffice --mcp --running-app --allow-dir <folder>` and bridges it to the Relay over an outgoing WebSocket.
 - **Multi-device:** each device has its own MIRA token. Each MIRA user adds one server (`ibis_<device>`) in their own MIRA account. The Connector tray has **Copy MIRA setup** for the fields.
 - **Pairing:** `relay pair --user <u> --device <d>` prints a 6-digit code (valid 10 minutes). The user enters it once in the Connector. `relay users` lists devices, `relay revoke --user <u> [--device <d>]` removes them.
-- **Admin UI:** `/admin` on the Relay (pair, list, revoke, audit log). It is off unless Cloudflare Access is set (`RELAY_ACCESS_TEAM_DOMAIN`, `RELAY_ACCESS_AUD`, `RELAY_ADMIN_EMAILS`).
+- **Admin UI:** `/admin` on the Relay (pair, list, revoke, audit log). It has its own password login (first password is printed in the relay log).
 - **Docker:** `docker compose up -d --build` runs the Relay as non-root, with data in a volume. systemd also works.
 
 ## Build

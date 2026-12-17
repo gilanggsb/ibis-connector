@@ -74,15 +74,11 @@ Relay flags:
 | `--store` | `relay-tokens.json` | File with the hashed device and MIRA tokens. |
 | `--audit` | `relay-audit.jsonl` | Admin UI audit log (JSONL, append-only). |
 
-Subcommands: `relay pair`, `relay users`, `relay revoke`, `relay healthcheck` (see section 5). Pass the same `--store` to them as to the service.
+Subcommands: `relay pair`, `relay users`, `relay revoke`, `relay admin-reset-password`, `relay healthcheck` (see section 5). Pass the same `--store` to them as to the service.
 
 Environment variables:
 
-| Variable | Meaning |
-|----------|---------|
-| `RELAY_ACCESS_TEAM_DOMAIN` | Cloudflare Access team domain, for example `myteam.cloudflareaccess.com`. Turns on the admin UI (section 6). |
-| `RELAY_ACCESS_AUD` | AUD tag of the Access application. Needed with the line above. |
-| `RELAY_ADMIN_EMAILS` | Optional. Comma-separated emails allowed in the admin UI. |
+The admin UI needs no env vars (section 6).
 
 The old single-token mode (`RELAY_AUTH_TOKEN`) was removed. The Relay ignores that variable and logs a warning. Only per-device MIRA tokens work.
 
@@ -96,10 +92,6 @@ Description=MIRA ibisOffice Relay
 After=network.target
 
 [Service]
-# Optional: RELAY_ACCESS_TEAM_DOMAIN, RELAY_ACCESS_AUD, RELAY_ADMIN_EMAILS
-Environment=RELAY_ACCESS_TEAM_DOMAIN=myteam.cloudflareaccess.com
-Environment=RELAY_ACCESS_AUD=PUT_THE_AUD_TAG_HERE
-Environment=RELAY_ADMIN_EMAILS=admin@example.com
 ExecStart=/usr/local/bin/relay --listen 127.0.0.1:8787 --store /var/lib/ibis-relay/relay-tokens.json --audit /var/lib/ibis-relay/relay-audit.jsonl
 Restart=always
 User=ibisrelay
@@ -133,7 +125,7 @@ docker compose exec relay /relay revoke --user alice --device laptop
 
 In `deploy/relay.env` set:
 
-- `RELAY_ACCESS_TEAM_DOMAIN`, `RELAY_ACCESS_AUD`, `RELAY_ADMIN_EMAILS`: for the admin UI (section 6). Leave them empty to keep the UI off.
+- Nothing is needed for the admin UI. It has its own login (section 6). Read the first password with `docker compose logs relay | grep -i password`.
 
 Facts about the container:
 
@@ -228,7 +220,7 @@ Endpoints of the Relay:
 | `DELETE /mcp` | MIRA | Ends a session, returns 204. |
 | `GET /connect` (WebSocket) | Connector | `Authorization: Bearer <device token>` |
 | `POST /pair` | Connector, once | The 6-digit code in the body. |
-| `/admin/` | Admin browser | Cloudflare Access JWT. Off unless configured (section 6). |
+| `/admin/` | Admin browser | Admin login and session cookie (section 6). |
 
 MIRA does not need to use the public address. It can call `http://127.0.0.1:8787/mcp` directly on the VPS.
 
@@ -314,35 +306,35 @@ connector --relay https://relay.example.com --pair 123456
 
 ## 6. Admin UI (/admin)
 
-The admin UI does the same jobs as the CLI in a browser: list users and devices (online, last seen), create a pairing code, revoke a device or user, and read the audit log. It is **off** unless you set `RELAY_ACCESS_TEAM_DOMAIN` and `RELAY_ACCESS_AUD`. While it is off, `/admin` returns 404.
+The admin UI does the same jobs as the CLI in a browser: list users and devices (online, last seen), create a pairing code, revoke a device or user, and read the audit log. It has its own login (user `admin`). No env vars are needed.
 
-Setup in Cloudflare Zero Trust:
+First login:
 
-1. Make sure the Relay hostname goes through Cloudflare (section 3).
-2. Go to Access → Applications → **Add an application** → **Self-hosted**.
-3. Application domain: your hostname (for example `relay.example.com`) and path `/admin`. Do not protect the whole hostname: MIRA and the Connector must reach `/mcp`, `/connect` and `/pair` without Access.
-4. Add a policy with action **Allow**, and include only the admin emails. Add no other rule.
-5. Save, then open the application and copy the **Application Audience (AUD) tag**.
-6. Set the variables on the Relay and restart it:
+1. On first start the Relay prints a one-time password in its log. Get it with `docker compose logs relay | grep -i password` (systemd: `journalctl -u ibis-relay | grep -i password`). It is shown only once.
+2. Open `https://relay.example.com/admin/` and sign in as `admin` with that password.
+3. The first login forces a password change. The new password must be at least 12 characters and must differ from the current one. Pick a strong one.
 
-```
-RELAY_ACCESS_TEAM_DOMAIN=myteam.cloudflareaccess.com   # your team domain
-RELAY_ACCESS_AUD=<the AUD tag>
-RELAY_ADMIN_EMAILS=admin@example.com,second@example.com
-```
+Recovery: if you lose the password, run `relay admin-reset-password` (Docker: `docker compose exec relay /relay admin-reset-password`). It prints a new one-time password. You must change it at the next login. Pass the same `--store` as the service.
 
-`RELAY_ADMIN_EMAILS` is a second check inside the Relay: an email that is not in the list is refused even if Access lets it in. Set it. The Relay log says `admin UI on at /admin/`.
+Session and cookie:
 
-Open `https://relay.example.com/admin/` and sign in with Access.
+- Cookie `relay_admin`: HttpOnly, Secure, SameSite=Strict, Path=/admin.
+- The cookie is `Secure`, so the admin UI must be served over https (for example a Cloudflare Tunnel or a reverse proxy).
+- Sessions are in memory. A Relay restart means you log in again.
+- Idle timeout 2 hours. Absolute timeout 12 hours.
+
+Lockout: 5 wrong tries per username in 15 minutes, then login is blocked for that window. The error text is the same for a wrong user and a wrong password.
+
+Upgrade note: the admin UI used Cloudflare Access before. Now it uses its own login. Remove `RELAY_ACCESS_TEAM_DOMAIN`, `RELAY_ACCESS_AUD` and `RELAY_ADMIN_EMAILS` from your env (the Relay ignores them and logs a warning). Anyone with the password can log in, so set a strong password at the first login. You may keep Cloudflare Access (Zero Trust) in front of `/admin` as an extra layer, but the Relay no longer reads its JWT. Do not protect the whole hostname: MIRA and the Connector must reach `/mcp`, `/connect` and `/pair`.
 
 Security notes:
 
-- Every `/admin` request must carry a valid `Cf-Access-Jwt-Assertion` header. The Relay checks the RS256 signature with the keys from `https://<team domain>/cdn-cgi/access/certs`, and checks `aud`, `iss`, `exp` and `nbf`. A missing or bad JWT gets 403. The Relay port must stay on `127.0.0.1` behind the tunnel, so nobody can skip Access.
+- The admin password is stored only as an argon2id hash, in the token store.
 - Changes (create code, revoke) are POST only. They need the header `X-Requested-With: ibis-admin` and an `Origin` equal to the Relay host (CSRF protection). The body is JSON with a size limit, and names are checked on the server.
 - Strict CSP (`default-src 'self'` and more), `frame-ancestors 'none'`, `nosniff`, no referrer, and `no-store` on the API. The page uses no inline script and no third-party code.
 - The API is rate limited (60 requests per minute per admin).
 - Pairing codes are shown once, in the browser. Copy them then.
-- Audit log: each pair and revoke is a JSON line with who (the Access email), what and when. Path: the `--audit` flag (default `relay-audit.jsonl` next to where the Relay runs; `/data/relay-audit.jsonl` in Docker). The file is append-only, mode 0600. The UI shows the latest 200 lines.
+- Audit log: each pair and revoke is a JSON line with who (the admin username), what and when. Path: the `--audit` flag (default `relay-audit.jsonl` next to where the Relay runs; `/data/relay-audit.jsonl` in Docker). The file is append-only, mode 0600. The UI shows the latest 200 lines.
 - Revoke from the UI also disconnects the Connector at once.
 
 ## 7. What the Connector does on the laptop
@@ -387,7 +379,7 @@ Config file (mode 0600):
 - MIRA gets 401: the `Auth token` in MIRA is not the MIRA token of a paired device (or it was revoked). Have the user paste **Copy MIRA setup** again.
 - MIRA says "Laptop is offline": that device's Connector is not running or not paired. Check `relay users` and the tray.
 - `Pairing failed`: the code expired (10 minutes), was used already, or was wrong. Run `relay pair` again.
-- `/admin` returns 404: the admin UI is off. Set `RELAY_ACCESS_TEAM_DOMAIN` and `RELAY_ACCESS_AUD`, then restart. 403: Access JWT missing or invalid, wrong AUD, or the email is not in `RELAY_ADMIN_EMAILS`. Check that the Access application covers path `/admin` of the right hostname.
+- Admin UI login does not work: use https (the cookie is `Secure`). Lost the password? Run `relay admin-reset-password` (section 6). Blocked after 5 wrong tries? Wait 15 minutes.
 - Cloudflare error 1033: the DNS record points to a tunnel that has no running connector. Start `cloudflared` (or the tunnel's connector) on the VPS. If the CNAME points to an old tunnel, run `cloudflared tunnel route dns --overwrite-dns <tunnel> <hostname>`.
 - Mac: the Connector's menu bar icon is not visible. On a MacBook with a notch, the menu bar can hide icons when it is full. Quit other menu bar apps, or open System Settings → Menu Bar and allow the app (also check "Allow in the Menu Bar" there). The icon text is `ibis`.
 - Docker: `docker compose ps` should show `healthy`. If not, run `docker compose logs relay`.

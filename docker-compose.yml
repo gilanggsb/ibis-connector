@@ -15,7 +15,7 @@ services:
     # Put Cloudflare Tunnel, Caddy or nginx in front for TLS.
     ports:
       - "127.0.0.1:8787:8787"
-    # Store (relay-tokens.json) and audit log (relay-audit.jsonl) live in WORKDIR /data.
+    # Store (relay-tokens.json, also holds the admin password hash) and audit log (relay-audit.jsonl) live in WORKDIR /data.
     volumes:
       - relay-data:/data
     healthcheck:

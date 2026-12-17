@@ -2,11 +2,6 @@ package relay
 
 import (
 	"context"
-	"crypto"
-	"crypto/rand"
-	"crypto/rsa"
-	"crypto/sha256"
-	"encoding/base64"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -17,48 +12,6 @@ import (
 	"testing"
 	"time"
 )
-
-// JWT helpers below are only used by access_test.go; T4 removes them with it.
-const (
-	testTeam = "team.example.cloudflareaccess.com"
-	testAud  = "aud-tag-123"
-)
-
-func b64(b []byte) string { return base64.RawURLEncoding.EncodeToString(b) }
-
-func genKey(t *testing.T) *rsa.PrivateKey {
-	t.Helper()
-	k, err := rsa.GenerateKey(rand.Reader, 2048)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return k
-}
-
-// signJWT builds an RS256 token. claims override the defaults.
-func signJWT(t *testing.T, key *rsa.PrivateKey, kid, alg string, claims map[string]any) string {
-	t.Helper()
-	c := map[string]any{
-		"aud": []string{testAud}, "iss": "https://" + testTeam,
-		"exp": time.Now().Add(time.Hour).Unix(), "email": "Admin@Example.com",
-	}
-	for k, v := range claims {
-		if v == nil {
-			delete(c, k)
-		} else {
-			c[k] = v
-		}
-	}
-	hb, _ := json.Marshal(map[string]string{"alg": alg, "kid": kid, "typ": "JWT"})
-	pb, _ := json.Marshal(c)
-	in := b64(hb) + "." + b64(pb)
-	sum := sha256.Sum256([]byte(in))
-	sig, err := rsa.SignPKCS1v15(rand.Reader, key, crypto.SHA256, sum[:])
-	if err != nil {
-		t.Fatal(err)
-	}
-	return in + "." + b64(sig)
-}
 
 const testNewPass = "a-new-strong-password"
 

@@ -13,7 +13,7 @@ const auditMaxLines = 200
 // AuditEntry is one line of the append-only audit log.
 type AuditEntry struct {
 	Time   time.Time `json:"time"`
-	Who    string    `json:"who"`    // Access email
+	Who    string    `json:"who"`    // admin username
 	Action string    `json:"action"` // pair, revoke
 	Target string    `json:"target"` // user/device, or user
 	Detail string    `json:"detail,omitempty"`
