@@ -77,9 +77,10 @@ async function api(path, body) {
   return res.json();
 }
 
-function cell(tr, text, cls) {
+function cell(tr, text, cls, label) {
   const td = document.createElement('td');
   td.textContent = text;
+  if (label) td.dataset.label = label;
   if (cls) td.className = cls;
   tr.appendChild(td);
   return td;
@@ -113,32 +114,37 @@ async function refresh() {
     tb.replaceChildren();
     for (const d of devs) {
       const tr = document.createElement('tr');
-      cell(tr, d.user);
-      cell(tr, d.device);
-      cell(tr, d.online ? 'online' : 'offline', d.online ? 'online' : 'offline');
-      cell(tr, fmt(d.last_seen));
+      cell(tr, d.user, '', 'User');
+      cell(tr, d.device, '', 'Device');
+      cell(tr, d.online ? 'online' : 'offline', d.online ? 'online' : 'offline', 'State');
+      cell(tr, fmt(d.last_seen), '', 'Last seen');
       const td = document.createElement('td');
+      td.className = 'actions';
       const b = document.createElement('button');
       b.type = 'button';
+      b.className = 'danger';
       b.textContent = 'Revoke';
       b.addEventListener('click', () => revoke(d.user, d.device));
       td.appendChild(b);
       const ba = document.createElement('button');
       ba.type = 'button';
+      ba.className = 'danger';
       ba.textContent = 'Revoke user';
       ba.addEventListener('click', () => revoke(d.user, ''));
       td.appendChild(ba);
       tr.appendChild(td);
       tb.appendChild(tr);
     }
+    $('devices-empty').hidden = devs.length > 0;
+    $('audit-empty').hidden = audit.length > 0;
     const ab = $('audit').tBodies[0];
     ab.replaceChildren();
     for (const e of audit) {
       const tr = document.createElement('tr');
-      cell(tr, fmt(e.time));
-      cell(tr, e.who);
-      cell(tr, e.action);
-      cell(tr, e.target);
+      cell(tr, fmt(e.time), '', 'Time');
+      cell(tr, e.who, '', 'Who');
+      cell(tr, e.action, '', 'Action');
+      cell(tr, e.target, '', 'Target');
       ab.appendChild(tr);
     }
   } catch (e) {

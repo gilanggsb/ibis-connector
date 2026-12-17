@@ -8,8 +8,8 @@
 <script src="/admin/app.js" defer></script>
 </head>
 <body>
-<header><h1>Ibis relay admin</h1><span><span id="me"></span> <button type="button" id="logout" hidden>Log out</button></span></header>
-<main id="login-view" hidden>
+<header><h1>Ibis relay admin</h1><div class="who"><span id="me"></span> <button type="button" id="logout" class="secondary" hidden>Log out</button></div></header>
+<main id="login-view" class="narrow" hidden>
 <section>
 <h2>Log in</h2>
 <form id="login-form">
@@ -20,7 +20,7 @@
 <p id="login-msg" class="err" role="status"></p>
 </section>
 </main>
-<main id="change-view" hidden>
+<main id="change-view" class="narrow" hidden>
 <section>
 <h2>Change password</h2>
 <p>You must set a new password before you continue (at least 12 characters).</p>
@@ -36,21 +36,23 @@
 <main id="app" hidden>
 <section>
 <h2>Create pairing code</h2>
-<form id="pair-form">
+<form id="pair-form" class="row">
 <label>User <input id="p-user" required pattern="[a-z0-9][a-z0-9_-]{0,31}" maxlength="32" autocomplete="off"></label>
 <label>Device <input id="p-device" required pattern="[a-z0-9][a-z0-9_-]{0,31}" maxlength="32" autocomplete="off"></label>
 <button type="submit">Create code</button>
 </form>
-<p id="code-box" hidden>Pairing code (shown once): <strong id="code"></strong> <span id="code-note"></span></p>
-<p id="msg" role="status"></p>
+<p id="code-box" class="notice" hidden>Pairing code (shown once): <strong id="code"></strong> <span id="code-note"></span></p>
+<p id="msg" class="err" role="status"></p>
 </section>
 <section>
 <h2>Devices</h2>
-<table id="devices"><thead><tr><th>User</th><th>Device</th><th>State</th><th>Last seen</th><th></th></tr></thead><tbody></tbody></table>
+<div class="scroll"><table id="devices" class="stack"><thead><tr><th>User</th><th>Device</th><th>State</th><th>Last seen</th><th></th></tr></thead><tbody></tbody></table></div>
+<p id="devices-empty" class="empty" hidden>No devices yet. Create a pairing code above.</p>
 </section>
 <section>
 <h2>Audit log</h2>
-<table id="audit"><thead><tr><th>Time</th><th>Who</th><th>Action</th><th>Target</th></tr></thead><tbody></tbody></table>
+<div class="scroll"><table id="audit" class="stack"><thead><tr><th>Time</th><th>Who</th><th>Action</th><th>Target</th></tr></thead><tbody></tbody></table></div>
+<p id="audit-empty" class="empty" hidden>No audit entries yet.</p>
 </section>
 </main>
 </body>
