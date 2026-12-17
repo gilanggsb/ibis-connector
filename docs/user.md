@@ -62,6 +62,25 @@ Tips:
 - **Not paired**: Connector belum dipasangkan. Lakukan Langkah 2.
 - **Connected** dimatikan oleh Anda: Connector sedang dijeda. Nyalakan lagi di menu ikon.
 
+## Ping dan log
+
+Di menu ikon ada tiga pilihan untuk mengecek masalah:
+
+- **Ping**: mengecek koneksi ke server (Relay) dan ke ibisOffice. Hasilnya tampil di dialog, misalnya `Relay: OK (35 ms)` dan `ibisOffice: OK (12 ms)`. Jika gagal, dialog menulis alasannya. Ping tidak masuk ke log.
+- **Show logs**: membuka jendela berisi panggilan terbaru dari MIRA (maksimal 500). Anda bisa melihat MIRA memanggil apa saja. Di Windows, jendela ini butuh WebView2. Jika tidak ada, log dibuka di browser.
+- **Open log folder**: membuka folder file log.
+
+Folder log:
+
+- Mac: `~/Library/Application Support/ibis-connector/logs`
+- Windows: `%AppData%\ibis-connector\logs`
+
+Isi folder: `calls.jsonl` (panggilan MIRA) dan `connector.log` (log umum). Tiap file diputar saat mencapai 5 MB, dan 2 file lama disimpan.
+
+Yang dicatat: waktu, jenis panggilan, nama tool, argumen singkat (sudah disamarkan), status, lama proses, dan ukuran hasil.
+
+Yang tidak pernah dicatat: token, rahasia, dan isi hasil lengkap. Teks yang mirip token diganti dengan `***`.
+
 ## Mulai otomatis
 
 Di menu ikon ada pilihan **Start at login** untuk menjalankan Connector saat Anda masuk ke komputer. Nyalakan pilihan ini supaya Anda tidak perlu membukanya lagi.
@@ -73,4 +92,5 @@ Di menu ikon ada pilihan **Start at login** untuk menjalankan Connector saat And
 - Tidak ada yang berubah di ibisOffice: pastikan ibisOffice terbuka.
 - MIRA bilang tidak diizinkan (401): token di MIRA salah atau sudah dicabut. Klik **Copy MIRA setup** lagi lalu tempel ulang. Jika masih gagal, minta kode baru ke admin.
 - Mac: ikon tidak terlihat di baris menu? Di MacBook dengan notch, ikon bisa tertutup jika baris menu penuh. Tutup beberapa aplikasi baris menu, atau buka **System Settings > Menu Bar** dan izinkan ibis-connector.
+- Tidak yakin apa yang salah? Pilih **Ping** untuk cek koneksi, lalu **Show logs** untuk melihat panggilan MIRA terakhir.
 - Untuk berhenti, pilih **Quit** di menu ikon.

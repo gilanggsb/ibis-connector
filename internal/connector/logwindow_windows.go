@@ -9,7 +9,7 @@ import (
 )
 
 func runLogWindow(url string) {
-	w := webview.New(true)
+	w := webview.New(false)
 	if w == nil {
 		_ = exec.Command("cmd", "/c", "start", "", url).Start()
 		return

@@ -44,7 +44,7 @@ no tokens in logs; log files mode 0600.
 
 ## Tasks
 
-### [ ] T1. Call recorder (connector)
+### [x] T1. Call recorder (connector)
 - CODER: native
 - Files: internal/connector/calllog.go (new), internal/connector/bridge.go,
   internal/connector/calllog_test.go, cmd/connector/main.go (log file setup)
@@ -53,7 +53,7 @@ no tokens in logs; log files mode 0600.
   Bearer, JWT, long random string, normal text kept); planted token never in ring/file;
   connector.log written.
 
-### [ ] T2. Ping
+### [x] T2. Ping
 - Waits on: T1
 - CODER: native
 - Files: internal/connector/bridge.go, internal/connector/ping.go (new), internal/connector/tray.go,
@@ -61,7 +61,7 @@ no tokens in logs; log files mode 0600.
 - Accept: Ping returns relay RTT and ibisOffice status, each with timeout; tray item shows result
   dialog; works when relay down (shows error, no hang). Test with fakemcp.
 
-### [ ] T3. Log viewer window
+### [x] T3. Log viewer window
 - Waits on: T1, T2
 - CODER: opencode
 - Files: internal/connector/logview.go (new, server), internal/connector/logwindow_darwin.go,
@@ -73,13 +73,13 @@ no tokens in logs; log files mode 0600.
   second click focuses/reuses, not a second window; `make all` still cross-builds the
   Windows exe from Mac without cgo; `make mac-app` builds; "Open log folder" works.
 
-### [ ] T4. Admin UI layout
+### [x] T4. Admin UI layout
 - CODER: native
 - Files: internal/relay/web/index.html, app.js (markup hooks only), style.css
 - Accept: layout as in Decisions; admin_test.go passes (no inline style, no external URLs);
   readable at 375 px and 1280 px; light and dark.
 
-### [ ] T5. Docs
+### [x] T5. Docs
 - Waits on: T1-T4
 - CODER: native
 - Files: docs/user.md, docs/admin.md

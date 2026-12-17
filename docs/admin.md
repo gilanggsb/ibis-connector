@@ -380,6 +380,7 @@ Config file (mode 0600):
 - MIRA says "Laptop is offline": that device's Connector is not running or not paired. Check `relay users` and the tray.
 - `Pairing failed`: the code expired (10 minutes), was used already, or was wrong. Run `relay pair` again.
 - Admin UI login does not work: use https (the cookie is `Secure`). Lost the password? Run `relay admin-reset-password` (section 6). Blocked after 5 wrong tries? Wait 15 minutes.
+- Not sure where a call fails: ask the user to use the tray items **Ping** (checks the Relay and ibisOffice, with round trip times) and **Show logs** (the latest MIRA calls). Log files are in `<user config folder>/ibis-connector/logs` (Mac: `~/Library/Application Support/ibis-connector/logs`, Windows: `%AppData%\ibis-connector\logs`). Tokens are masked in them. On Windows, **Show logs** needs WebView2, or it opens the browser.
 - Cloudflare error 1033: the DNS record points to a tunnel that has no running connector. Start `cloudflared` (or the tunnel's connector) on the VPS. If the CNAME points to an old tunnel, run `cloudflared tunnel route dns --overwrite-dns <tunnel> <hostname>`.
 - Mac: the Connector's menu bar icon is not visible. On a MacBook with a notch, the menu bar can hide icons when it is full. Quit other menu bar apps, or open System Settings → Menu Bar and allow the app (also check "Allow in the Menu Bar" there). The icon text is `ibis`.
 - Docker: `docker compose ps` should show `healthy`. If not, run `docker compose logs relay`.
