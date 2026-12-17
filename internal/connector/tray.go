@@ -60,6 +60,7 @@ type Tray struct {
 	child  string
 	gen    int // bridge generation; callbacks from older bridges are ignored
 
+	viewer     *LogViewer
 	bridge     *Bridge // running bridge, nil if none
 	statusItem *systray.MenuItem
 }
@@ -71,7 +72,12 @@ func RunTray(ctx context.Context, cfgPath string, cfg Config) {
 		<-ctx.Done()
 		systray.Quit()
 	}()
-	systray.Run(t.onReady, t.stopBridge)
+	systray.Run(t.onReady, func() {
+		t.stopBridge()
+		if t.viewer != nil {
+			_ = t.viewer.Close()
+		}
+	})
 }
 
 func (t *Tray) onReady() {
@@ -86,6 +92,8 @@ func (t *Tray) onReady() {
 	systray.AddSeparator()
 	pairItem := systray.AddMenuItem("Pair with code...", "Enter the 6-digit pairing code")
 	folderItem := systray.AddMenuItem("Choose folder...", "Folder ibisOffice may use")
+	logsItem := systray.AddMenuItem("Show logs", "Open the recent connector calls")
+	openFolderItem := systray.AddMenuItem("Open log folder", "Open connector log files")
 	miraItem := systray.AddMenuItem("Copy MIRA setup", "Copy the MIRA MCP server fields")
 	pingItem := systray.AddMenuItem("Ping", "Check the relay and ibisOffice")
 	loginItem := systray.AddMenuItemCheckbox("Start at login", "Start the Connector at login", false)
@@ -107,17 +115,23 @@ func (t *Tray) onReady() {
 	t.refresh()
 	t.startBridge()
 
-	go t.menuLoop(auto, pairItem, folderItem, miraItem, pingItem, loginItem, connItem, quitItem)
+	go t.menuLoop(auto, pairItem, folderItem, logsItem, openFolderItem, miraItem, pingItem, loginItem, connItem, quitItem)
 }
 
 // menuLoop handles menu clicks until the user quits.
-func (t *Tray) menuLoop(auto *Autostart, pairItem, folderItem, miraItem, pingItem, loginItem, connItem, quitItem *systray.MenuItem) {
+func (t *Tray) menuLoop(auto *Autostart, pairItem, folderItem, logsItem, openFolderItem, miraItem, pingItem, loginItem, connItem, quitItem *systray.MenuItem) {
 	for {
 		select {
 		case <-pairItem.ClickedCh:
 			t.pairDialog()
 		case <-folderItem.ClickedCh:
 			t.folderDialog()
+		case <-logsItem.ClickedCh:
+			t.showLogs()
+		case <-openFolderItem.ClickedCh:
+			if err := OpenLogFolder(); err != nil {
+				log.Printf("tray: open log folder: %v", err)
+			}
 		case <-miraItem.ClickedCh:
 			t.copyMiraSetup(false)
 		case <-pingItem.ClickedCh:
@@ -318,4 +332,21 @@ func (t *Tray) folderDialog() {
 		return
 	}
 	t.update(func(c *Config) { c.AllowDir = dir })
+}
+
+func (t *Tray) showLogs() {
+	if t.viewer == nil {
+		t.viewer = NewLogViewer(DefaultCalls(), func(ctx context.Context) PingResult {
+			t.mu.Lock()
+			b := t.bridge
+			t.mu.Unlock()
+			if b == nil {
+				return PingResult{RelayErr: "connector is not running", IbisErr: "connector is not running"}
+			}
+			return b.Ping(ctx)
+		})
+	}
+	if err := t.viewer.Open(); err != nil {
+		log.Printf("tray: show logs: %v", err)
+	}
 }

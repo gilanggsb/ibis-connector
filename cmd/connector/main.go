@@ -20,6 +20,16 @@ import (
 )
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "logview" {
+		fs := flag.NewFlagSet("logview", flag.ExitOnError)
+		u := fs.String("url", "", "viewer URL")
+		_ = fs.Parse(os.Args[2:])
+		if *u == "" {
+			log.Fatal("--url is required")
+		}
+		connector.RunLogWindow(*u)
+		return
+	}
 	cfgPath := flag.String("config", "", "config file path (default: user config dir)")
 	pairCode := flag.String("pair", "", "6-digit pairing code from `relay pair`")
 	relayURL := flag.String("relay", "", "Relay URL (saved to the config)")
