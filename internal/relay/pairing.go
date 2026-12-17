@@ -68,6 +68,7 @@ type storeFile struct {
 	Devices []Device    `json:"devices,omitempty"`
 	Tokens  []string    `json:"tokens,omitempty"` // ignored: legacy single-token entries from old store files
 	Codes   []codeEntry `json:"codes"`            // sha256 hex of pending pairing codes
+	Admin   *adminCred  `json:"admin,omitempty"`  // admin UI credential (argon2id hash only)
 }
 
 // PairStore keeps hashed device tokens and pending pairing codes in a JSON

@@ -65,6 +65,15 @@ func runRevoke(store *relay.PairStore, user, device string) {
 	fmt.Printf("Revoked %d device(s).\n", n)
 }
 
+// runAdminReset prints a new one-time admin password and forces a change at login.
+func runAdminReset(store *relay.PairStore) {
+	pw, err := store.ResetAdminPassword()
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Printf("New one-time admin password (user %q): %s\nIt must be changed at the first login.\n", relay.AdminUser, pw)
+}
+
 // runServe runs the relay server until it fails.
 func runServe(store *relay.PairStore, listen, auditPath string) {
 	if os.Getenv("RELAY_AUTH_TOKEN") != "" {
@@ -72,6 +81,11 @@ func runServe(store *relay.PairStore, listen, auditPath string) {
 	}
 	if err := store.ResetPresence(); err != nil {
 		log.Printf("reset presence: %v", err)
+	}
+	if pw, created, err := store.EnsureAdmin(); err != nil {
+		log.Fatalf("admin credential: %v", err)
+	} else if created {
+		log.Printf("ADMIN FIRST LOGIN: user %q, one-time password %s (shown only once, must be changed at first login)", relay.AdminUser, pw)
 	}
 
 	// The admin UI is off unless Cloudflare Access is configured.

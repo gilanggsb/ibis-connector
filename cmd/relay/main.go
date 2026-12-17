@@ -6,6 +6,7 @@
 //	relay pair --user <u> --device <d>   print a 6-digit pairing code (valid 10 minutes)
 //	relay users                          list users, devices, online state
 //	relay revoke --user <u> [--device <d>]  remove one device or all devices of a user
+//	relay admin-reset-password           print a new one-time admin UI password
 //	relay healthcheck [--listen addr]    exit 0 if the server answers on addr (for Docker)
 //
 // Both `pair` and `revoke` need --user. Names match ^[a-z0-9][a-z0-9_-]{0,31}$.
@@ -22,7 +23,7 @@ import (
 func main() {
 	cmd := "serve"
 	args := os.Args[1:]
-	if len(args) > 0 && (args[0] == "pair" || args[0] == "revoke" || args[0] == "users" || args[0] == "healthcheck") {
+	if len(args) > 0 && (args[0] == "pair" || args[0] == "revoke" || args[0] == "users" || args[0] == "admin-reset-password" || args[0] == "healthcheck") {
 		cmd, args = args[0], args[1:]
 	}
 
@@ -51,6 +52,8 @@ func main() {
 		runUsers(store)
 	case "revoke":
 		runRevoke(store, *user, *device)
+	case "admin-reset-password":
+		runAdminReset(store)
 	default:
 		runServe(store, *listen, *auditPath)
 	}
